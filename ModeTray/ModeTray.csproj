@@ -14,11 +14,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ModeTray.Tests" />
-    <Reference Include="M2Mqtt.Net">
-      <HintPath>lib\M2Mqtt.Net.dll</HintPath>
-      <Private>true</Private>
-    </Reference>
+    <!-- Open-source Eclipse Paho M2Mqtt client; ships only a net45 build. -->
+    <PackageReference Include="M2Mqtt" Version="4.3.0" NoWarn="NU1701" />
     <None Include="profiles.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="licenses\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="assets\id6-mode-icon.svg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

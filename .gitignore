@@ -11,6 +11,9 @@
 !ModeTray/Program.cs
 !ModeTray/app.manifest
 !ModeTray/profiles.json
+!ModeTray/THIRD-PARTY-NOTICES.txt
+!ModeTray/licenses/
+!ModeTray/licenses/*.txt
 !ModeTray/assets/
 !ModeTray/assets/id6-mode-icon.svg
 !ModeTray/assets/id6-mode.ico

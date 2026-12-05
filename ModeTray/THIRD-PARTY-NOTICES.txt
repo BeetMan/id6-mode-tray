@@ -1,0 +1,10 @@
+ID6 Mode Tray - Third-Party Notices
+
+M2Mqtt 4.3.0 (M2Mqtt.Net.dll)
+  Eclipse Paho M2Mqtt client by Paolo Patierno and contributors.
+  Obtained unmodified from the NuGet package "M2Mqtt" 4.3.0
+  (https://www.nuget.org/packages/M2Mqtt/4.3.0).
+  Source code: https://github.com/eclipse/paho.mqtt.m2mqtt
+  Dual-licensed under the Eclipse Public License v1.0 and the Eclipse
+  Distribution License v1.0. See licenses/M2Mqtt-EPL-1.0.txt and
+  licenses/M2Mqtt-EDL-1.0.txt.

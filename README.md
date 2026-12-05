@@ -163,23 +163,17 @@ ModeTray\scripts\build-and-test.ps1
 ModeTray\scripts\publish-release.ps1
 ```
 
-输出位于 `artifacts\ID6ModeTray`，并生成 `artifacts\ID6ModeTray.zip`、`release-manifest.json` 和 SHA-256 校验清单。脚本只清理 `artifacts` 下的同名发布产物，不会覆盖或重启当前运行目录中的 Tray。发布包包含本机验证所需的 `M2Mqtt.Net.dll`，仅供本机使用；该 DLL 不随 Git 仓库发布，也不要将包含它的发布包上传或二次分发。
+输出位于 `artifacts\ID6ModeTray`，并生成 `artifacts\ID6ModeTray.zip`、`release-manifest.json` 和 SHA-256 校验清单。脚本只清理 `artifacts` 下的同名发布产物，不会覆盖或重启当前运行目录中的 Tray。
 
-当前项目引用本地的 `ModeTray\lib\M2Mqtt.Net.dll`：
+### MQTT 依赖
+
+项目通过 NuGet 引用开源的 [Eclipse Paho M2Mqtt](https://github.com/eclipse/paho.mqtt.m2mqtt) 4.3.0（EPL-1.0 / EDL-1.0 双许可），干净 clone 后 `dotnet restore` 即可构建，不再需要从智控中心提取任何文件。
 
 ```xml
-<Reference Include="M2Mqtt.Net">
-  <HintPath>lib\M2Mqtt.Net.dll</HintPath>
-</Reference>
+<PackageReference Include="M2Mqtt" Version="4.3.0" NoWarn="NU1701" />
 ```
 
-这个 DLL 未随仓库发布。开发时使用的版本来自本机已安装的原始智控中心软件副本：
-
-- 文件名：`M2Mqtt.Net.dll`
-- 程序集版本：`4.3.0.0`
-- SHA1：`690768514CED67987494CA8F6C450AD689BCB68F`
-
-如需本地构建，请先从机械师官方驱动下载页安装对应智控中心，再从你合法安装的智控中心原始文件中自行提取，并放置到 `ModeTray\lib\M2Mqtt.Net.dll`。请不要将该 DLL 提交到仓库或二次分发。
+该包只提供 net45 版本，在 .NET 10 下以兼容模式加载（已屏蔽 NU1701 警告）。其公开 API 与智控中心自带的同版本 `M2Mqtt.Net.dll` 完全一致，并已在本机验证可正常连接 `GCUBridge`。发布包会附带 `THIRD-PARTY-NOTICES.txt` 和 `licenses\` 下的许可证文本。
 
 ## 图标
 
@@ -211,7 +205,6 @@ ID6ModeTray.log
 - 当前 MQTT 地址、topic、client id、用户名和密码来自本机观察结果，可能随智控中心版本变化
 - GPU OC 开关目前固定为 `+150 MHz` 和 `0 MHz`
 - 目前没有安装器，也没有自动部署运行时
-- 仓库暂不包含 `M2Mqtt.Net.dll`，因此干净 clone 后需要先从本机合法安装的智控中心原始文件中提取该依赖，或自行调整项目引用
 
 ## 发布和风险边界
 
