@@ -46,6 +46,7 @@ var tests = new List<(string Name, Action Body)>
     ("CLI rejects unknown arguments without running actions", CliRejectsUnknownArgumentsWithoutRunningActions),
     ("CLI control commands report success and failure", CliControlCommandsReportSuccessAndFailure)
 };
+tests.AddRange(CustomProfileTests.All);
 var failures = 0;
 foreach (var test in tests)
 {

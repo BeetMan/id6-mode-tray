@@ -34,6 +34,7 @@
 !tests/ModeTray.Tests/
 !tests/ModeTray.Tests/ModeTray.Tests.csproj
 !tests/ModeTray.Tests/Program.cs
+!tests/ModeTray.Tests/CustomProfileTests.cs
 !docs/
 !docs/design/
 !docs/design/*.md
