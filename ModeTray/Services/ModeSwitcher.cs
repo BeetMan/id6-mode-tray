@@ -163,24 +163,26 @@ internal static class ModeSwitcher
     private static void PublishAndWait(MqttClient client, object message)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(message);
-            using var published = new ManualResetEventSlim(false);
-            ushort messageId = 0;
-            client.MqttMsgPublished += (_, args) =>
-            {
-                if (args.MessageId == messageId && args.IsPublished)
-                {
-                    published.Set();
-                }
-            };
-            messageId = client.Publish(
+        using var acknowledgement = new PublishAcknowledgement();
+        MqttClient.MqttMsgPublishedEventHandler handler =
+            (_, args) => acknowledgement.OnPublished(args.MessageId, args.IsPublished);
+        client.MqttMsgPublished += handler;
+        try
+        {
+            var messageId = client.Publish(
                 "Fan/Control",
                 payload,
                 MqttMsgBase.QOS_LEVEL_AT_LEAST_ONCE,
                 false);
-            if (!published.Wait(TimeSpan.FromSeconds(3)))
+            if (!acknowledgement.Wait(messageId, TimeSpan.FromSeconds(3)))
             {
                 throw new TimeoutException("GCUBridge 未确认收到切换命令。");
             }
+        }
+        finally
+        {
+            client.MqttMsgPublished -= handler;
+        }
     }
 
     private static void WaitForState(Func<ModeState, bool> predicate, TimeSpan timeout)

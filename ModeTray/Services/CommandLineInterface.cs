@@ -2,8 +2,119 @@ using System.Text.Json;
 
 namespace ID6ModeTray;
 
+internal sealed record ControlActions(
+    Func<string, ModeDefinition> ParseMode,
+    Action<ModeDefinition> Switch,
+    Action<bool> SetTurboOc,
+    Action<bool> SetFanBoost)
+{
+    public static ControlActions Default { get; } = new(
+        ModeDefinition.Parse,
+        ModeSwitcher.Switch,
+        ModeSwitcher.SetTurboOc,
+        ModeSwitcher.SetFanBoost);
+}
+
 internal static class CommandLineInterface
 {
+    internal const int FailureExitCode = 1;
+    internal const int UsageExitCode = 2;
+
+    internal const string Usage =
+        "用法：--switch <模式> | --oc on|off | --fan-boost on|off | --status [--json] | --list [--json]";
+
+    /// <summary>
+    /// Runs any non-empty command line. Never falls back to starting the tray,
+    /// so a mistyped argument reports a usage error instead of opening UI.
+    /// </summary>
+    internal static int Run(string[] args, Action<string> output, ControlActions? actions = null)
+    {
+        if (args.Any(arg =>
+            arg.Equals("--status", StringComparison.OrdinalIgnoreCase) ||
+            arg.Equals("--list", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                return Execute(args, output);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Write($"Command-line query failed: {ex}");
+                output(args.Any(arg => arg.Equals("--json", StringComparison.OrdinalIgnoreCase))
+                    ? ExceptionJson(ex)
+                    : ex.Message);
+                return FailureExitCode;
+            }
+        }
+
+        actions ??= ControlActions.Default;
+        if (args.Length != 2)
+        {
+            return UsageError(output, args);
+        }
+
+        var value = args[1];
+        switch (args[0].ToLowerInvariant())
+        {
+            case "--switch":
+                return RunControl(output, $"switch {value}", () =>
+                {
+                    var mode = actions.ParseMode(value);
+                    actions.Switch(mode);
+                    return $"已切换：{mode.Label}";
+                });
+
+            case "--oc" when ParseOnOff(value) is { } enabled:
+                return RunControl(output, $"OC {value}", () =>
+                {
+                    actions.SetTurboOc(enabled);
+                    return enabled ? "GPU OC 已开启（+150 MHz）" : "GPU OC 已关闭";
+                });
+
+            case "--fan-boost" when ParseOnOff(value) is { } enabled:
+                return RunControl(output, $"fan boost {value}", () =>
+                {
+                    actions.SetFanBoost(enabled);
+                    return enabled ? "一键强冷已开启" : "一键强冷已关闭";
+                });
+
+            default:
+                return UsageError(output, args);
+        }
+    }
+
+    private static int RunControl(Action<string> output, string description, Func<string> operation)
+    {
+        try
+        {
+            var message = operation();
+            DiagnosticLog.Write($"Command-line {description} completed.");
+            output(message);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Write($"Command-line {description} failed: {ex}");
+            output($"失败：{ex.Message}");
+            return FailureExitCode;
+        }
+    }
+
+    private static int UsageError(Action<string> output, string[] args)
+    {
+        DiagnosticLog.Write($"Command-line usage error: {string.Join(' ', args)}");
+        output($"无法识别的参数：{string.Join(' ', args)}");
+        output(Usage);
+        return UsageExitCode;
+    }
+
+    private static bool? ParseOnOff(string value) => value.ToLowerInvariant() switch
+    {
+        "on" => true,
+        "off" => false,
+        _ => null
+    };
+
     internal static int Execute(
         string[] args,
         Action<string> output,
