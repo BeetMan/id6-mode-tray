@@ -1,0 +1,9 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="Mode.Office" Color="#4CC9D6"/>
+  <SolidColorBrush x:Key="Mode.Gaming" Color="#B8A4FF"/>
+  <SolidColorBrush x:Key="Mode.Silent" Color="#FFB84D"/>
+  <SolidColorBrush x:Key="Mode.Extreme" Color="#FF8F80"/>
+  <SolidColorBrush x:Key="Mode.Custom" Color="#60CDFF"/>
+  <SolidColorBrush x:Key="Mode.OnFill" Color="#000000"/>
+</ResourceDictionary>

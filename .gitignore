@@ -34,6 +34,13 @@
 !tests/ModeTray.Tests/
 !tests/ModeTray.Tests/ModeTray.Tests.csproj
 !tests/ModeTray.Tests/Program.cs
+!docs/
+!docs/design/
+!docs/design/*.md
+!docs/design/mockups/
+!docs/design/mockups/*.png
+!docs/design/tokens/
+!docs/design/tokens/*.xaml
 
 # Temporary local snapshots of installed binaries.
 /CCU.WinUI-installed-copy/
