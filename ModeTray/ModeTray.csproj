@@ -11,6 +11,7 @@
     <RootNamespace>ID6ModeTray</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\id6-mode.ico</ApplicationIcon>
+    <Version>0.2.0</Version>
     <!-- DPI awareness is declared in app.manifest for WPF; WinForms only hosts the NotifyIcon. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
