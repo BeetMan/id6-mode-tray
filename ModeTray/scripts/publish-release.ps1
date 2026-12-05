@@ -46,7 +46,7 @@ try {
         targetFramework = 'net10.0-windows'
         selfContained = $false
         requiredRuntime = 'Microsoft.WindowsDesktop.App 10.0.0 or later'
-        distribution = 'Local validation only; M2Mqtt redistribution is not licensed by this project.'
+        thirdParty = 'M2Mqtt 4.3.0 from nuget.org (EPL-1.0 / EDL-1.0); see THIRD-PARTY-NOTICES.txt'
         files = $manifestFiles
     }
     $manifestPath = Join-Path $output 'release-manifest.json'

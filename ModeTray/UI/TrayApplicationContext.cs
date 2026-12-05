@@ -103,11 +103,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             await Task.Run(operation);
+            DiagnosticLog.Write($"Tray operation succeeded: {successTitle} - {successMessage}");
             RefreshState();
             toast.ShowMessage(successTitle, successMessage, false);
         }
         catch (Exception ex)
         {
+            DiagnosticLog.Write($"Tray operation failed: {failureTitle} - {ex}");
             toast.ShowMessage(failureTitle, ex.Message, true);
         }
         finally
