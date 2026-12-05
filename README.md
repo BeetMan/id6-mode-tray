@@ -8,16 +8,17 @@ ID6 Mode Tray 是一个轻量的 Windows 托盘模式切换器，用来快速切
 
 ## 当前功能
 
-- 托盘图标左键或右键打开模式面板
+- Windows 11 Fluent 风格界面，跟随系统深浅色；每种模式有自己的识别色，托盘图标和面板标志随当前模式变色
+- 托盘图标左键或右键打开模式面板，带从任务栏方向滑入的打开动画（系统关闭动画效果时自动跳过）
 - 切换办公、游戏、狂暴静谧、狂暴极限等标准模式
 - 自动发现已启用的自定义 Profile，并在打开面板或刷新时检测变化
 - 在狂暴模式下切换 GPU OC +150 MHz
 - 一键开启或关闭强冷
-- 显示当前模式和操作结果提示
-- 可选设置开机自启动
+- 显示当前模式、切换进度和操作结果提示
+- 设置窗口：开机自启动，以及弹窗大小（80%–130%，拖动时实时预览，重启后保留）
 - 提供命令行入口，方便脚本或快捷方式调用
 - 适配四边任务栏、多显示器和高 DPI，长 Profile 列表可滚动
-- 支持 Tab 导航、Enter/空格切换以及 Esc 关闭面板
+- 支持 Tab 导航（带焦点框）、Enter/空格切换以及 Esc 关闭面板，读屏软件会播报当前模式
 
 ## 运行要求
 
@@ -54,10 +55,12 @@ https://www.machenike.com/driver/download/?id=344
 
 运行 `ID6ModeTray.exe` 后，系统托盘会出现 ID6 Mode Tray 图标。点击图标即可打开面板：
 
-- 上半部分是标准模式
+- 上半部分是标准模式，当前模式带彩色描边和对勾
 - 中间是 GPU OC 和强冷开关
 - 下半部分是自定义 Profile
-- 底部按钮可刷新状态、打开智控中心、切换开机启动或退出
+- 底部按钮可刷新状态、打开智控中心、打开设置（⚙）或退出
+
+设置保存在 `%LOCALAPPDATA%\ID6ModeTray\settings.json`，不在程序目录里，更新程序不会丢失。
 
 自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，只显示 `Activated=true` 的槽位。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。打开面板或点击“刷新”时会检测 Profile 与别名变化；单个损坏的 Profile 文件不会影响其他条目。
 
@@ -135,7 +138,7 @@ ID6ModeTray.exe --list --json
 
 ## 构建
 
-项目使用 .NET 10 WinForms：
+项目使用 .NET 10 WPF（Fluent 主题）；托盘图标仍使用 WinForms 的 `NotifyIcon`：
 
 ```powershell
 dotnet build ModeTray\ModeTray.csproj -c Release
