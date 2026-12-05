@@ -8,6 +8,10 @@
   <Border x:Name="Root" CornerRadius="8" BorderThickness="1"
           Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
           BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+    <Border.LayoutTransform>
+      <!-- Popup size setting (80%-130%) scales the whole panel. -->
+      <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1"/>
+    </Border.LayoutTransform>
     <DockPanel>
       <!-- Header -->
       <Grid DockPanel.Dock="Top" Margin="16,16,16,0">
@@ -17,25 +21,20 @@
         </Grid.ColumnDefinitions>
         <Viewbox Width="36" Height="36" VerticalAlignment="Center">
           <Canvas Width="64" Height="64">
-            <Path Data="M19 4h26l15 28-15 28H19L4 32z">
-              <Path.Fill>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                  <GradientStop Color="#23E1B9" Offset="0"/>
-                  <GradientStop Color="#2478FF" Offset="1"/>
-                </LinearGradientBrush>
-              </Path.Fill>
-            </Path>
+            <!-- Same fill as the tray icon: current mode color, brand gradient when unknown. -->
+            <Path Data="M19 4h26l15 28-15 28H19L4 32z" Fill="{Binding LogoFill}"/>
             <Path Data="M17 37l10-14v18l19-20" Stroke="White" StrokeThickness="5"
                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
           </Canvas>
         </Viewbox>
         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
           <TextBlock Text="ID6 Mode Tray" FontSize="16" FontWeight="SemiBold"/>
-          <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+          <!-- DockPanel (not a horizontal StackPanel) so long status text trims instead of overflowing. -->
+          <DockPanel Margin="0,2,0,0">
             <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,1,6,0" Fill="{Binding StatusBrush}"/>
             <TextBlock x:Name="StatusLine" Text="{Binding StatusText}" Style="{StaticResource Caption}"
-                       AutomationProperties.LiveSetting="Polite"/>
-          </StackPanel>
+                       ToolTip="{Binding StatusText}" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
         </StackPanel>
       </Grid>
 
@@ -60,14 +59,8 @@
             <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource IconFont}"/>
           </Button>
           <Button x:Name="SettingsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
-                  Click="OnSettingsClick" ToolTip="设置" AutomationProperties.Name="设置">
+                  Command="{Binding OpenSettingsCommand}" ToolTip="设置" AutomationProperties.Name="设置">
             <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}"/>
-            <Button.ContextMenu>
-              <ContextMenu>
-                <MenuItem Header="开机自启动" IsCheckable="True" IsChecked="{Binding StartupEnabled, Mode=OneWay}"
-                          Command="{Binding ToggleStartupCommand}"/>
-              </ContextMenu>
-            </Button.ContextMenu>
           </Button>
         </DockPanel>
       </StackPanel>
