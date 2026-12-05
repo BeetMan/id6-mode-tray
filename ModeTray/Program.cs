@@ -10,79 +10,9 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
             DiagnosticLog.Write($"Unhandled process exception: {eventArgs.ExceptionObject}");
 
-        if (args.Any(arg =>
-            arg.Equals("--status", StringComparison.OrdinalIgnoreCase) ||
-            arg.Equals("--list", StringComparison.OrdinalIgnoreCase)))
+        if (args.Length > 0)
         {
-            try
-            {
-                Environment.ExitCode = CommandLineInterface.Execute(args, CliOutput.WriteLine);
-            }
-            catch (Exception ex)
-            {
-                DiagnosticLog.Write($"Command-line query failed: {ex}");
-                CliOutput.WriteLine(args.Any(arg => arg.Equals("--json", StringComparison.OrdinalIgnoreCase))
-                    ? CommandLineInterface.ExceptionJson(ex)
-                    : ex.Message);
-                Environment.ExitCode = 1;
-            }
-            return;
-        }
-
-        if (args.Length == 2 && args[0].Equals("--fan-boost", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var enabled = args[1].ToLowerInvariant() switch
-                {
-                    "on" => true,
-                    "off" => false,
-                    _ => throw new ArgumentException("一键强冷参数应为 on 或 off。")
-                };
-                ModeSwitcher.SetFanBoost(enabled);
-                DiagnosticLog.Write($"Command-line fan boost switch completed: {args[1]}");
-            }
-            catch (Exception ex)
-            {
-                DiagnosticLog.Write($"Command-line fan boost switch failed: {ex}");
-                Environment.ExitCode = 1;
-            }
-            return;
-        }
-
-        if (args.Length == 2 && args[0].Equals("--oc", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var enabled = args[1].ToLowerInvariant() switch
-                {
-                    "on" => true,
-                    "off" => false,
-                    _ => throw new ArgumentException("OC 参数应为 on 或 off。")
-                };
-                ModeSwitcher.SetTurboOc(enabled);
-                DiagnosticLog.Write($"Command-line OC switch completed: {args[1]}");
-            }
-            catch (Exception ex)
-            {
-                DiagnosticLog.Write($"Command-line OC switch failed: {ex}");
-                Environment.ExitCode = 1;
-            }
-            return;
-        }
-
-        if (args.Length == 2 && args[0].Equals("--switch", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                ModeSwitcher.Switch(ModeDefinition.Parse(args[1]));
-                DiagnosticLog.Write($"Command-line switch completed: {args[1]}");
-            }
-            catch (Exception ex)
-            {
-                DiagnosticLog.Write($"Command-line switch failed: {ex}");
-                Environment.ExitCode = 1;
-            }
+            Environment.ExitCode = CommandLineInterface.Run(args, CliOutput.WriteLine);
             return;
         }
 

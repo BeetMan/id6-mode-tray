@@ -40,7 +40,11 @@ var tests = new List<(string Name, Action Body)>
     ("CLI exception output remains valid JSON", CliExceptionOutputRemainsValidJson),
     ("CLI list IDs round-trip through switch parsing", CliListIdsRoundTripThroughSwitchParsing),
     ("Control lock recovers from abandoned mutex", ControlLockRecoversFromAbandonedMutex),
-    ("Control lock times out and releases cleanly", ControlLockTimesOutAndReleasesCleanly)
+    ("Control lock times out and releases cleanly", ControlLockTimesOutAndReleasesCleanly),
+    ("Publish acknowledgement accepts early confirmation", PublishAcknowledgementAcceptsEarlyConfirmation),
+    ("Publish acknowledgement waits for its own message", PublishAcknowledgementWaitsForItsOwnMessage),
+    ("CLI rejects unknown arguments without running actions", CliRejectsUnknownArgumentsWithoutRunningActions),
+    ("CLI control commands report success and failure", CliControlCommandsReportSuccessAndFailure)
 };
 var failures = 0;
 foreach (var test in tests)
@@ -732,6 +736,87 @@ static void ControlLockTimesOutAndReleasesCleanly()
         AssertTrue(contention is TimeoutException, "A held lock must time out when requested from another thread.");
     }
     using var reacquired = ControlOperationLock.Enter(name, TimeSpan.FromSeconds(1));
+}
+
+static void PublishAcknowledgementAcceptsEarlyConfirmation()
+{
+    using var acknowledgement = new PublishAcknowledgement();
+    // Broker confirms before Publish() has returned the message id.
+    acknowledgement.OnPublished(7, true);
+    AssertTrue(acknowledgement.Wait(7, TimeSpan.Zero), "An early confirmation must not be lost.");
+}
+
+static void PublishAcknowledgementWaitsForItsOwnMessage()
+{
+    using var acknowledgement = new PublishAcknowledgement();
+    acknowledgement.OnPublished(3, true);
+    acknowledgement.OnPublished(4, false);
+    AssertFalse(acknowledgement.Wait(4, TimeSpan.FromMilliseconds(50)), "Other or failed confirmations must not count.");
+
+    var late = new Thread(() =>
+    {
+        Thread.Sleep(50);
+        acknowledgement.OnPublished(5, true);
+    });
+    late.Start();
+    AssertTrue(acknowledgement.Wait(5, TimeSpan.FromSeconds(2)), "A later confirmation must release the waiter.");
+    late.Join();
+    acknowledgement.Dispose();
+    acknowledgement.OnPublished(6, true);
+}
+
+static ControlActions RecordingActions(List<string> calls, Exception? failure = null) => new(
+    value => ModeDefinition.Parse(value, TestModes()),
+    mode => { calls.Add($"switch:{mode.CommandId}"); if (failure is not null) { throw failure; } },
+    enabled => { calls.Add($"oc:{enabled}"); if (failure is not null) { throw failure; } },
+    enabled => { calls.Add($"fan:{enabled}"); if (failure is not null) { throw failure; } });
+
+static void CliRejectsUnknownArgumentsWithoutRunningActions()
+{
+    string[][] invalid =
+    [
+        ["--swtich", "office"],
+        ["--switch"],
+        ["--switch", "office", "extra"],
+        ["--oc", "maybe"],
+        ["--fan-boost"],
+        ["office"]
+    ];
+    foreach (var args in invalid)
+    {
+        var calls = new List<string>();
+        var output = new List<string>();
+        var exitCode = CommandLineInterface.Run(args, output.Add, RecordingActions(calls));
+        AssertEqual(CommandLineInterface.UsageExitCode, exitCode);
+        AssertEqual(0, calls.Count);
+        AssertTrue(output.Contains(CommandLineInterface.Usage), $"Usage must be printed for: {string.Join(' ', args)}");
+    }
+}
+
+static void CliControlCommandsReportSuccessAndFailure()
+{
+    var calls = new List<string>();
+    var output = new List<string>();
+    AssertEqual(0, CommandLineInterface.Run(["--switch", "custom:2"], output.Add, RecordingActions(calls)));
+    AssertEqual(0, CommandLineInterface.Run(["--OC", "On"], output.Add, RecordingActions(calls)));
+    AssertEqual(0, CommandLineInterface.Run(["--fan-boost", "off"], output.Add, RecordingActions(calls)));
+    AssertEqual("switch:custom:2|oc:True|fan:False", string.Join('|', calls));
+    AssertEqual("已切换：Profile 2 - 静音办公", output[0]);
+    AssertEqual(3, output.Count);
+
+    calls.Clear();
+    output.Clear();
+    var exitCode = CommandLineInterface.Run(
+        ["--oc", "on"],
+        output.Add,
+        RecordingActions(calls, new InvalidOperationException("GPU OC 只能在狂暴模式下切换。")));
+    AssertEqual(CommandLineInterface.FailureExitCode, exitCode);
+    AssertEqual("失败：GPU OC 只能在狂暴模式下切换。", output.Single());
+
+    output.Clear();
+    exitCode = CommandLineInterface.Run(["--switch", "custom:9"], output.Add, RecordingActions(calls));
+    AssertEqual(CommandLineInterface.FailureExitCode, exitCode);
+    AssertTrue(output.Single().StartsWith("失败："), "Unknown profile must report a failure message.");
 }
 
 static bool WaitForFile(string path, int timeoutMs)
