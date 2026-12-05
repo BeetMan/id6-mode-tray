@@ -10,12 +10,14 @@ ID6 Mode Tray 是一个轻量的 Windows 托盘模式切换器，用来快速切
 
 - 托盘图标左键或右键打开模式面板
 - 切换办公、游戏、狂暴静谧、狂暴极限等标准模式
-- 自动发现已启用的自定义 Profile
+- 自动发现已启用的自定义 Profile，并在打开面板或刷新时检测变化
 - 在狂暴模式下切换 GPU OC +150 MHz
 - 一键开启或关闭强冷
 - 显示当前模式和操作结果提示
 - 可选设置开机自启动
 - 提供命令行入口，方便脚本或快捷方式调用
+- 适配四边任务栏、多显示器和高 DPI，长 Profile 列表可滚动
+- 支持 Tab 导航、Enter/空格切换以及 Esc 关闭面板
 
 ## 运行要求
 
@@ -57,7 +59,7 @@ https://www.machenike.com/driver/download/?id=344
 - 下半部分是自定义 Profile
 - 底部按钮可刷新状态、打开智控中心、切换开机启动或退出
 
-自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，只显示 `Activated=true` 的槽位。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。
+自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，只显示 `Activated=true` 的槽位。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。打开面板或点击“刷新”时会检测 Profile 与别名变化；单个损坏的 Profile 文件不会影响其他条目。
 
 ## 命令行
 
@@ -83,6 +85,21 @@ ID6ModeTray.exe --oc off
 ```
 
 注意：`--oc on/off` 只在当前处于狂暴模式时可用。
+
+### 查询与脚本集成
+
+```powershell
+ID6ModeTray.exe --status
+ID6ModeTray.exe --list
+ID6ModeTray.exe --status --json
+ID6ModeTray.exe --list --json
+```
+
+`--status` 显示当前模式、GPU OC 偏移和强冷状态；`--list` 列出可直接传给 `--switch` 的模式 ID。两者都支持 `--json`，JSON 结构包含 `schemaVersion=1`，便于脚本解析。状态文件读取失败时返回非零退出码，并在 JSON 中提供 `error.kind` 和 `error.message`。
+
+模式切换、GPU OC 和强冷命令使用跨进程控制锁；UI 与 CLI 或多个 CLI 进程同时发起操作时，会串行执行而不是同时写入硬件控制命令。
+
+程序是 WinExe。脚本需要等待查询完成或读取退出码时，请使用输出重定向、管道捕获或显式等待（例如 `Start-Process -Wait -PassThru`），不要仅依赖控制台提示符的返回时间。
 
 ## 配置文件
 
@@ -116,11 +133,35 @@ ID6ModeTray.exe --oc off
 
 ## 构建
 
-项目使用 .NET 8 WinForms：
+项目使用 .NET 10 WinForms：
 
 ```powershell
 dotnet build ModeTray\ModeTray.csproj -c Release
 ```
+
+## 测试
+
+测试项目使用临时 Profile 和状态文件，不会修改原厂配置：
+
+```powershell
+dotnet run --project tests\ModeTray.Tests\ModeTray.Tests.csproj -c Release
+```
+
+也可以运行完整还原、测试和构建：
+
+```powershell
+ModeTray\scripts\build-and-test.ps1
+```
+
+### 干净发布包
+
+以下命令会先执行全部测试，再生成框架依赖发布包：
+
+```powershell
+ModeTray\scripts\publish-release.ps1
+```
+
+输出位于 `artifacts\ID6ModeTray`，并生成 `artifacts\ID6ModeTray.zip`、`release-manifest.json` 和 SHA-256 校验清单。脚本只清理 `artifacts` 下的同名发布产物，不会覆盖或重启当前运行目录中的 Tray。发布包包含本机验证所需的 `M2Mqtt.Net.dll`，仅供本机使用；该 DLL 不随 Git 仓库发布，也不要将包含它的发布包上传或二次分发。
 
 当前项目引用本地的 `ModeTray\lib\M2Mqtt.Net.dll`：
 
@@ -160,7 +201,7 @@ ModeTray\assets\id6-mode.ico
 ID6ModeTray.log
 ```
 
-日志用于记录启动、MQTT 连接、命令发送、状态等待和异常信息。日志文件属于运行产物，不应提交。
+日志用于记录启动、MQTT 连接、命令发送、状态等待和异常信息。连续重复日志会被压缩；单个日志最大 2 MiB，最多保留当前文件和两个轮转归档。日志文件属于运行产物，不应提交。
 
 ## 已知限制
 
