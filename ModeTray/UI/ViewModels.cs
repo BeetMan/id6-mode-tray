@@ -130,6 +130,7 @@ internal sealed class PopupViewModel : ObservableObject
     private ModeStateError? error;
     private string? busyText;
     private bool startupEnabled;
+    private double popupScale = AppSettings.DefaultPopupScale;
 
     public PopupViewModel(
         IReadOnlyList<ModeDefinition> modes,
@@ -140,7 +141,8 @@ internal sealed class PopupViewModel : ObservableObject
         Action refresh,
         Action openControlCenter,
         Action<bool> setStartup,
-        Action exit)
+        Action exit,
+        Action? openSettings = null)
     {
         this.dark = dark;
         this.switchMode = switchMode;
@@ -164,6 +166,8 @@ internal sealed class PopupViewModel : ObservableObject
             setStartup(!StartupEnabled);
         });
         ExitCommand = new RelayCommand(_ => exit());
+        OpenSettingsCommand = new RelayCommand(_ => openSettings?.Invoke());
+        ResetPopupScaleCommand = new RelayCommand(_ => PopupScale = AppSettings.DefaultPopupScale);
         SetModes(modes);
     }
 
@@ -184,6 +188,31 @@ internal sealed class PopupViewModel : ObservableObject
     public RelayCommand ToggleStartupCommand { get; }
 
     public RelayCommand ExitCommand { get; }
+
+    public RelayCommand OpenSettingsCommand { get; }
+
+    public RelayCommand ResetPopupScaleCommand { get; }
+
+    public double MinPopupScale => AppSettings.MinPopupScale;
+
+    public double MaxPopupScale => AppSettings.MaxPopupScale;
+
+    /// <summary>Popup size, 0.8-1.3. Two-way bound to the settings slider.</summary>
+    public double PopupScale
+    {
+        get => popupScale;
+        set
+        {
+            if (Set(ref popupScale, AppSettings.ClampScale(value)))
+            {
+                Raise(nameof(PopupScalePercent));
+            }
+        }
+    }
+
+    public string PopupScalePercent => $"{Math.Round(PopupScale * 100)}%";
+
+    public Brush SettingsAccent => ModePalette.Brush(ModePalette.Accent(ModeKind.Custom, dark));
 
     public bool HasCustomModes => CustomModes.Count > 0;
 
@@ -247,6 +276,15 @@ internal sealed class PopupViewModel : ObservableObject
     public Brush FanBoostAccent => ModePalette.Brush(ModePalette.Accent(ModeKind.Office, dark));
 
     public Brush OnAccent => ModePalette.Brush(ModePalette.OnAccent(dark));
+
+    /// <summary>
+    /// Header logo fill. Matches the tray icon: the deeper (light-theme) tone of
+    /// the current mode color so the white mark stays readable, or the brand
+    /// gradient when the mode is unknown.
+    /// </summary>
+    public Brush LogoFill => ActiveMode is { } active
+        ? ModePalette.Brush(ModePalette.Accent(active.Kind, dark: false))
+        : ModePalette.BrandGradient;
 
     public bool StartupEnabled
     {
@@ -339,6 +377,8 @@ internal sealed class PopupViewModel : ObservableObject
         Raise(nameof(FanBoostHint));
         Raise(nameof(FanBoostAccent));
         Raise(nameof(OnAccent));
+        Raise(nameof(LogoFill));
+        Raise(nameof(SettingsAccent));
     }
 
     private void NotifyCommands()

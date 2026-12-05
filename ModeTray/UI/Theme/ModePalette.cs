@@ -70,6 +70,16 @@ internal static class ModePalette
         _ => string.Empty
     };
 
+    /// <summary>Brand teal-to-blue gradient from assets/id6-mode-icon.svg.</summary>
+    public static Brush BrandGradient { get; } = CreateBrandGradient();
+
+    private static Brush CreateBrandGradient()
+    {
+        var brush = new LinearGradientBrush(Rgb(0x23, 0xE1, 0xB9), Rgb(0x24, 0x78, 0xFF), new System.Windows.Point(0, 0), new System.Windows.Point(1, 1));
+        brush.Freeze();
+        return brush;
+    }
+
     public static SolidColorBrush Brush(Color color)
     {
         var brush = new SolidColorBrush(color);

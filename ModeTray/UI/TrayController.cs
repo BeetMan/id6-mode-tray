@@ -19,6 +19,9 @@ internal sealed class TrayController : IDisposable
     private readonly ModePopupWindow popup;
     private readonly ToastWindow toast;
     private readonly DispatcherTimer refreshTimer;
+    private readonly DispatcherTimer saveSettingsTimer;
+    private readonly AppSettings settings;
+    private SettingsWindow? settingsWindow;
     private System.Drawing.Icon? currentIcon;
     private ModeKind? currentIconKind;
     private ModeStateError? lastStateError;
@@ -30,6 +33,7 @@ internal sealed class TrayController : IDisposable
         this.application = application;
         modeCatalog = new ModeCatalog();
         theme = new ThemeService();
+        settings = AppSettings.Load();
         viewModel = new PopupViewModel(
             modeCatalog.Modes,
             theme.AppsDark,
@@ -39,11 +43,34 @@ internal sealed class TrayController : IDisposable
             Refresh,
             OpenControlCenter,
             SetStartup,
-            Exit)
+            Exit,
+            OpenSettings)
         {
-            StartupEnabled = SafeStartupEnabled()
+            StartupEnabled = SafeStartupEnabled(),
+            PopupScale = settings.PopupScale
         };
         popup = new ModePopupWindow(viewModel);
+        popup.ApplyScale(viewModel.PopupScale);
+        popup.IsVisibleChanged += (_, _) =>
+        {
+            if (!popup.IsVisible)
+            {
+                settingsWindow?.Close();
+            }
+        };
+
+        // Debounce writes while the size slider is being dragged.
+        saveSettingsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        saveSettingsTimer.Tick += (_, _) => SaveSettings();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(PopupViewModel.PopupScale))
+            {
+                popup.ApplyScale(viewModel.PopupScale);
+                saveSettingsTimer.Stop();
+                saveSettingsTimer.Start();
+            }
+        };
         toast = new ToastWindow();
         theme.Changed += (_, _) => application.Dispatcher.BeginInvoke(() =>
         {
@@ -81,6 +108,8 @@ internal sealed class TrayController : IDisposable
 
         disposed = true;
         refreshTimer.Stop();
+        SaveSettings();
+        settingsWindow?.Close();
         theme.Dispose();
         notifyIcon.Visible = false;
         notifyIcon.Dispose();
@@ -97,9 +126,57 @@ internal sealed class TrayController : IDisposable
             return;
         }
 
+        if (popup.WasJustHidden(TimeSpan.FromMilliseconds(400)))
+        {
+            return;
+        }
+
         Refresh();
         viewModel.StartupEnabled = SafeStartupEnabled();
         popup.ShowNearTray();
+    }
+
+    private void OpenSettings()
+    {
+        if (settingsWindow is not null)
+        {
+            settingsWindow.Activate();
+            return;
+        }
+
+        viewModel.StartupEnabled = SafeStartupEnabled();
+        popup.KeepOpen = true;
+        var window = new SettingsWindow(viewModel) { Owner = popup, Left = -32000, Top = -32000 };
+        window.Closed += (_, _) =>
+        {
+            settingsWindow = null;
+            popup.KeepOpen = false;
+            SaveSettings();
+            if (popup.IsVisible)
+            {
+                popup.Activate();
+            }
+        };
+        settingsWindow = window;
+        window.Show();
+        window.UpdateLayout();
+        WindowPlacement.PlaceAvoiding(window, popup);
+        window.Activate();
+    }
+
+    private void SaveSettings()
+    {
+        saveSettingsTimer.Stop();
+        if (Math.Abs(settings.PopupScale - viewModel.PopupScale) < 0.001)
+        {
+            return;
+        }
+
+        settings.PopupScale = viewModel.PopupScale;
+        if (settings.Save())
+        {
+            DiagnosticLog.Write($"Popup scale saved: {viewModel.PopupScalePercent}");
+        }
     }
 
     private void Refresh()
@@ -161,14 +238,14 @@ internal sealed class TrayController : IDisposable
             viewModel.EndOperation();
             RefreshState();
             var accent = ModePalette.Accent(viewModel.ActiveMode?.Kind ?? ModeKind.Unknown, theme.AppsDark);
-            toast.ShowMessage(successTitle, successMessage, false, accent);
+            toast.ShowMessage(successTitle, successMessage, false, accent, popup);
         }
         catch (Exception ex)
         {
             DiagnosticLog.Write($"Tray operation failed: {failureTitle} - {ex}");
             viewModel.EndOperation();
             RefreshState();
-            toast.ShowMessage(failureTitle, ex.Message, true, ModePalette.Critical(theme.AppsDark));
+            toast.ShowMessage(failureTitle, ex.Message, true, ModePalette.Critical(theme.AppsDark), popup);
         }
         finally
         {
@@ -232,7 +309,7 @@ internal sealed class TrayController : IDisposable
         catch (Exception ex)
         {
             DiagnosticLog.Write($"Startup registration failed: {ex}");
-            toast.ShowMessage("无法修改开机自启动", ex.Message, true, ModePalette.Critical(theme.AppsDark));
+            toast.ShowMessage("无法修改开机自启动", ex.Message, true, ModePalette.Critical(theme.AppsDark), popup);
         }
 
         viewModel.StartupEnabled = SafeStartupEnabled();

@@ -46,7 +46,12 @@ var tests = new List<(string Name, Action Body)>
     ("Popup view model tracks state and busy operations", PopupViewModelTracksStateAndBusyOperations),
     ("Popup view model reports read errors", PopupViewModelReportsReadErrors),
     ("Mode palette keeps text contrast in both themes", ModePaletteKeepsTextContrastInBothThemes),
-    ("WPF popup renders every mode in light and dark", WpfPopupRendersEveryModeInLightAndDark)
+    ("WPF popup renders every mode in light and dark", WpfPopupRendersEveryModeInLightAndDark),
+    ("Toast does not cover the open popup", ToastDoesNotCoverTheOpenPopup),
+    ("App settings clamp and round-trip popup scale", AppSettingsClampAndRoundTripPopupScale),
+    ("Popup scale setting drives view model and window width", PopupScaleSettingDrivesViewModelAndWindowWidth),
+    ("Header logo follows the current mode color", HeaderLogoFollowsTheCurrentModeColor),
+    ("Popup entrance slides in from the taskbar edge", PopupEntranceSlidesInFromTheTaskbarEdge)
 };
 var failures = 0;
 foreach (var test in tests)
@@ -775,7 +780,36 @@ static void RenderPopupScreenshots(string directory, bool useLiveState)
         }
         window.CloseForExit();
         Console.WriteLine($"Rendered {bitmap.PixelWidth}x{bitmap.PixelHeight} to {path}");
+
+        var settings = new SettingsWindow(vm) { Left = -32000, Top = -32000, ShowActivated = false };
+        settings.Show();
+        settings.UpdateLayout();
+        SaveVisual((System.Windows.FrameworkElement)System.Windows.Media.VisualTreeHelper.GetChild(settings, 0), Path.Combine(directory, dark ? "settings-dark.png" : "settings-light.png"));
+        settings.Close();
     }
+}
+
+static void SaveVisual(System.Windows.FrameworkElement root, string path)
+{
+    var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(root);
+    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+        (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX),
+        (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY),
+        dpi.PixelsPerInchX,
+        dpi.PixelsPerInchY,
+        System.Windows.Media.PixelFormats.Pbgra32);
+    var background = new System.Windows.Media.DrawingVisual();
+    using (var context = background.RenderOpen())
+    {
+        var brush = (System.Windows.Media.Brush)root.FindResource("SolidBackgroundFillColorBaseBrush");
+        context.DrawRectangle(brush, null, new System.Windows.Rect(0, 0, root.ActualWidth, root.ActualHeight));
+    }
+    bitmap.Render(background);
+    bitmap.Render(root);
+    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+    using var stream = File.Create(path);
+    encoder.Save(stream);
 }
 
 static int CountModeButtons(System.Windows.DependencyObject root)
@@ -791,6 +825,135 @@ static int CountModeButtons(System.Windows.DependencyObject root)
         count += CountModeButtons(child);
     }
     return count;
+}
+
+static void ToastDoesNotCoverTheOpenPopup()
+{
+    var work = new Rectangle(0, 0, 1920, 1040);
+    var toast = new Size(340, 80);
+
+    // No popup: bottom-right corner as before.
+    AssertEqual(new Point(1562, 942), PopupPlacement.ToastPosition(work, toast, null, 18));
+
+    // Popup docked at the bottom-right: toast moves to its left, bottom-aligned.
+    var popup = new Rectangle(1540, 290, 372, 742);
+    var beside = PopupPlacement.ToastPosition(work, toast, popup, 18);
+    AssertFalse(new Rectangle(beside, toast).IntersectsWith(popup), "Toast must not overlap the popup.");
+    // Bottom-aligned with the popup, clamped to the working area margin.
+    AssertEqual(new Point(1540 - 340 - 9, 1040 - 80 - 9), beside);
+
+    // No room on the left (narrow screen): toast goes above the popup.
+    var narrow = new Rectangle(0, 0, 500, 1040);
+    var tall = new Rectangle(100, 400, 372, 600);
+    var above = PopupPlacement.ToastPosition(narrow, toast, tall, 18);
+    AssertFalse(new Rectangle(above, toast).IntersectsWith(tall), "Toast must not overlap the popup.");
+    AssertTrue(above.Y + toast.Height <= tall.Top, "Toast must sit above the popup.");
+}
+
+static void AppSettingsClampAndRoundTripPopupScale()
+{
+    AssertEqual(0.8, AppSettings.ClampScale(0.1));
+    AssertEqual(1.3, AppSettings.ClampScale(9));
+    AssertEqual(1.0, AppSettings.ClampScale(double.NaN));
+    AssertEqual(1.15, AppSettings.ClampScale(1.149));
+
+    var directory = CreateTestDirectory();
+    try
+    {
+        var path = Path.Combine(directory.FullName, "nested", "settings.json");
+        AssertEqual(1.0, AppSettings.Load(path).PopupScale);
+        AssertTrue(new AppSettings { PopupScale = 1.2 }.Save(path), "Save must succeed.");
+        AssertEqual(1.2, AppSettings.Load(path).PopupScale);
+
+        File.WriteAllText(path, "{\"PopupScale\": 5}");
+        AssertEqual(1.3, AppSettings.Load(path).PopupScale);
+        File.WriteAllText(path, "not json");
+        AssertEqual(1.0, AppSettings.Load(path).PopupScale);
+    }
+    finally { directory.Delete(recursive: true); }
+}
+
+static void PopupScaleSettingDrivesViewModelAndWindowWidth()
+{
+    var opened = 0;
+    var vm = new PopupViewModel(TestModes(), false, _ => { }, _ => { }, _ => { }, () => { }, () => { }, _ => { }, () => { }, () => opened++);
+    AssertEqual("100%", vm.PopupScalePercent);
+    vm.PopupScale = 1.25;
+    AssertEqual("125%", vm.PopupScalePercent);
+    vm.PopupScale = 3;
+    AssertEqual(1.3, vm.PopupScale);
+    vm.ResetPopupScaleCommand.Execute(null);
+    AssertEqual(1.0, vm.PopupScale);
+    vm.OpenSettingsCommand.Execute(null);
+    AssertEqual(1, opened);
+
+    UiThread.Run(() =>
+    {
+        UiBootstrap.CreateApplication();
+        var window = new ModePopupWindow(vm) { Left = -32000, Top = -32000, ShowActivated = false };
+        window.Show();
+        window.ApplyScale(0.8);
+        window.UpdateLayout();
+        var small = (window.ActualWidth, window.ActualHeight);
+        window.ApplyScale(1.3);
+        window.UpdateLayout();
+        var large = (window.ActualWidth, window.ActualHeight);
+        window.CloseForExit();
+        AssertTrue(Math.Abs(small.ActualWidth - 298) <= 1, $"80% width should be ~298, was {small.ActualWidth}.");
+        AssertTrue(Math.Abs(large.ActualWidth - 484) <= 1, $"130% width should be ~484, was {large.ActualWidth}.");
+        AssertTrue(large.ActualHeight > small.ActualHeight * 1.5, "Height must scale with the panel.");
+    });
+}
+
+static void HeaderLogoFollowsTheCurrentModeColor()
+{
+    var vm = TestPopupViewModel(new List<string>(), dark: true);
+    AssertTrue(ReferenceEquals(ModePalette.BrandGradient, vm.LogoFill), "Unknown mode must use the brand gradient.");
+    vm.UpdateState(new ModeReadResult(new ModeState(1, -1, 0, -1, -1, 0, 0), null));
+    var fill = (System.Windows.Media.SolidColorBrush)vm.LogoFill;
+    // Same deeper tone the tray icon uses, regardless of app theme.
+    AssertEqual(ModePalette.Accent(ModeKind.Gaming, dark: false), fill.Color);
+}
+
+static void PopupEntranceSlidesInFromTheTaskbarEdge()
+{
+    var monitor = new Rectangle(0, 0, 1920, 1080);
+    AssertEqual(TaskbarEdge.Bottom, PopupPlacement.TaskbarEdgeOf(monitor, new Rectangle(0, 0, 1920, 1032)));
+    AssertEqual(TaskbarEdge.Top, PopupPlacement.TaskbarEdgeOf(monitor, new Rectangle(0, 48, 1920, 1032)));
+    AssertEqual(TaskbarEdge.Left, PopupPlacement.TaskbarEdgeOf(monitor, new Rectangle(64, 0, 1856, 1080)));
+    AssertEqual(TaskbarEdge.Right, PopupPlacement.TaskbarEdgeOf(monitor, new Rectangle(0, 0, 1856, 1080)));
+    AssertEqual(TaskbarEdge.Bottom, PopupPlacement.TaskbarEdgeOf(monitor, monitor));
+
+    // The panel starts displaced towards the taskbar and settles at its resting place.
+    AssertTrue(PopupAnimation.StartOffset(TaskbarEdge.Bottom).Y > 0, "Bottom taskbar: slide up from below.");
+    AssertTrue(PopupAnimation.StartOffset(TaskbarEdge.Top).Y < 0, "Top taskbar: slide down from above.");
+    AssertTrue(PopupAnimation.StartOffset(TaskbarEdge.Left).X < 0, "Left taskbar: slide in from the left.");
+    AssertTrue(PopupAnimation.StartOffset(TaskbarEdge.Right).X > 0, "Right taskbar: slide in from the right.");
+    AssertTrue(PopupAnimation.SlideDuration <= TimeSpan.FromMilliseconds(300), "Entrance must stay snappy.");
+
+    // Run the real animation and check it settles fully visible at the resting place.
+    UiThread.Run(() =>
+    {
+        UiBootstrap.CreateApplication();
+        var vm = TestPopupViewModel(new List<string>());
+        var window = new ModePopupWindow(vm) { Left = -32000, Top = -32000, ShowActivated = false, Opacity = 0 };
+        window.Show();
+        window.Left = -15000;
+        window.Top = -15000;
+        var settled = false;
+        PopupAnimation.PlayEntrance(window, TaskbarEdge.Bottom, -14000, -14500, () => settled = true);
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+        AssertTrue(settled, "Entrance must complete.");
+        AssertEqual(1.0, window.Opacity);
+        AssertEqual(-14000.0, window.Left);
+        AssertEqual(-14500.0, window.Top);
+        AssertFalse(PopupAnimation.IsRunning(window), "Animated values must be released.");
+        window.CloseForExit();
+    });
 }
 
 static bool WaitForFile(string path, int timeoutMs)

@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Forms = System.Windows.Forms;
 
 namespace ID6ModeTray;
 
@@ -19,7 +18,8 @@ internal partial class ToastWindow : Window
         };
     }
 
-    public void ShowMessage(string title, string message, bool isError, Color accent)
+    /// <param name="avoid">A window the toast must not cover, such as the open popup.</param>
+    public void ShowMessage(string title, string message, bool isError, Color accent, Window? avoid = null)
     {
         TitleText.Text = title;
         MessageText.Text = message;
@@ -38,21 +38,7 @@ internal partial class ToastWindow : Window
 
         Show();
         UpdateLayout();
-        PlaceBottomRight();
+        WindowPlacement.PlaceAvoiding(this, avoid);
         hideTimer.Start();
-    }
-
-    private void PlaceBottomRight()
-    {
-        var screen = Forms.Screen.FromPoint(Forms.Cursor.Position);
-        var matrix = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-        var scaleX = matrix.M11 <= 0 ? 1 : matrix.M11;
-        var scaleY = matrix.M22 <= 0 ? 1 : matrix.M22;
-        var location = PopupPlacement.BottomRight(
-            screen.WorkingArea,
-            new System.Drawing.Size((int)Math.Ceiling(ActualWidth * scaleX), (int)Math.Ceiling(ActualHeight * scaleY)),
-            (int)Math.Round(18 * scaleX));
-        Left = location.X / scaleX;
-        Top = location.Y / scaleY;
     }
 }

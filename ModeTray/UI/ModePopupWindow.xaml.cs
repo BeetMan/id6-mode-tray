@@ -10,7 +10,11 @@ namespace ID6ModeTray;
 internal partial class ModePopupWindow : Window
 {
     private const int MarginPixels = 8;
+    private const double BaseWidth = 372;
+    private const double OffScreen = -16000;
+    private bool entering;
     private bool allowClose;
+    private System.Drawing.Point? anchor;
 
     public ModePopupWindow(PopupViewModel viewModel)
     {
@@ -18,9 +22,17 @@ internal partial class ModePopupWindow : Window
         ViewModel = viewModel;
         DataContext = viewModel;
         Deactivated += (_, _) => HideIfIdleMenu();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+            {
+                LastHiddenAt = DateTime.UtcNow;
+            }
+        };
         SizeChanged += (_, _) =>
         {
-            if (IsVisible)
+            // During the entrance the slide owns Left/Top; it re-docks when it settles.
+            if (IsVisible && !entering)
             {
                 RepositionNearCursor();
             }
@@ -29,23 +41,77 @@ internal partial class ModePopupWindow : Window
 
     public PopupViewModel ViewModel { get; }
 
+    public DateTime LastHiddenAt { get; private set; } = DateTime.MinValue;
+
+    /// <summary>While the settings window is open the popup stays visible for live size preview.</summary>
+    public bool KeepOpen { get; set; }
+
+    /// <summary>Scales the whole panel (popup size setting) and keeps it docked near the tray.</summary>
+    public void ApplyScale(double scale)
+    {
+        RootScale.ScaleX = scale;
+        RootScale.ScaleY = scale;
+        Width = Math.Round(BaseWidth * scale);
+        if (IsVisible)
+        {
+            UpdateLayout();
+            RepositionNearCursor();
+        }
+    }
+
+    /// <summary>
+    /// Clicking the tray icon while the popup is open first deactivates (and
+    /// hides) the popup, then delivers the click. Treat that click as "close",
+    /// not as a request to open the popup again.
+    /// </summary>
+    public bool WasJustHidden(TimeSpan window) => DateTime.UtcNow - LastHiddenAt < window;
+
     public void ShowNearTray()
     {
         var cursor = Forms.Cursor.Position;
         var screen = Forms.Screen.FromPoint(cursor);
-        if (!IsLoaded)
+        anchor = cursor;
+        var animate = PopupAnimation.Enabled;
+        if (animate || !IsLoaded)
         {
-            // First show: place off-screen so the window gets a DPI and a size before positioning.
-            Left = -32000;
-            Top = -32000;
+            // Show off-screen first. A hidden layered window keeps its last frame at full
+            // opacity, and Windows may present that stale frame for an instant on Show;
+            // off-screen it cannot flash. The first show also needs a DPI and size first.
+            Left = OffScreen;
+            Top = OffScreen;
+        }
+
+        if (animate)
+        {
+            Opacity = 0;
         }
 
         Show();
         var scale = DeviceScale();
         MaxHeight = Math.Max(200, screen.WorkingArea.Height / scale.Y - 2 * MarginPixels / scale.Y - 16);
         UpdateLayout();
-        RepositionNearCursor();
         Activate();
+        if (animate)
+        {
+            var (left, top) = DockedPosition();
+            entering = true;
+            PopupAnimation.PlayEntrance(
+                this,
+                PopupPlacement.TaskbarEdgeOf(screen.Bounds, screen.WorkingArea),
+                left,
+                top,
+                () =>
+                {
+                    entering = false;
+                    RepositionNearCursor();
+                });
+        }
+        else
+        {
+            RepositionNearCursor();
+            Opacity = 1;
+        }
+
         FocusActiveMode();
     }
 
@@ -78,7 +144,17 @@ internal partial class ModePopupWindow : Window
 
     private void RepositionNearCursor()
     {
-        var cursor = Forms.Cursor.Position;
+        var (left, top) = DockedPosition();
+        Left = left;
+        Top = top;
+    }
+
+    /// <summary>Resting position next to the tray for the current size, in DIPs.</summary>
+    private (double Left, double Top) DockedPosition()
+    {
+        // Anchor to where the tray was clicked, not the live cursor, so live resizing
+        // from the settings window does not chase the mouse.
+        var cursor = anchor ?? Forms.Cursor.Position;
         var screen = Forms.Screen.FromPoint(cursor);
         var scale = DeviceScale();
         var pixelSize = new System.Drawing.Size(
@@ -90,8 +166,7 @@ internal partial class ModePopupWindow : Window
             pixelSize,
             cursor,
             (int)Math.Round(MarginPixels * scale.X));
-        Left = location.X / scale.X;
-        Top = location.Y / scale.Y;
+        return (location.X / scale.X, location.Y / scale.Y);
     }
 
     private (double X, double Y) DeviceScale()
@@ -134,20 +209,11 @@ internal partial class ModePopupWindow : Window
 
     private void HideIfIdleMenu()
     {
-        if (SettingsButton.ContextMenu?.IsOpen == true)
+        if (KeepOpen)
         {
             return;
         }
 
         Hide();
-    }
-
-    private void OnSettingsClick(object sender, RoutedEventArgs e)
-    {
-        var menu = SettingsButton.ContextMenu!;
-        menu.DataContext = DataContext;
-        menu.PlacementTarget = SettingsButton;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
-        menu.IsOpen = true;
     }
 }

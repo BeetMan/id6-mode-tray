@@ -4,6 +4,30 @@
   <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
   <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
 
+  <!-- Keyboard-only focus ring. It extends 2px outside the control, which is exactly half
+       of the 4px gap between cards, so neighbouring cards are never covered. -->
+  <Style x:Key="CardFocusVisual">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border Margin="-2" CornerRadius="10" BorderThickness="2" SnapsToDevicePixels="True"
+                  BorderBrush="{DynamicResource FocusStrokeColorOuterBrush}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="SwitchFocusVisual">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border Margin="-3" CornerRadius="13" BorderThickness="2" SnapsToDevicePixels="True"
+                  BorderBrush="{DynamicResource FocusStrokeColorOuterBrush}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="SectionHeader" TargetType="TextBlock">
     <Setter Property="Margin" Value="4,16,0,8"/>
     <Setter Property="FontSize" Value="12"/>
@@ -48,11 +72,38 @@
     </Style.Triggers>
   </Style>
 
+  <Style x:Key="RowIcon" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
+    <Setter Property="FontSize" Value="16"/>
+    <Setter Property="Width" Value="32"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+  </Style>
+
+  <!-- Colored circle icon used by mode cards. Foreground = accent brush, Content = glyph. -->
+  <Style x:Key="IconBadge" TargetType="ContentControl">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Margin" Value="0,0,10,0"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ContentControl">
+          <Grid Width="32" Height="32">
+            <Ellipse Fill="{TemplateBinding Foreground}" Opacity="0.16"/>
+            <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource IconFont}" FontSize="16"
+                       Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- Mode card: a Button whose DataContext is a ModeItemViewModel. -->
   <Style x:Key="ModeCard" TargetType="Button">
     <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource CardFocusVisual}"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="ToolTip" Value="{Binding Mode.Label}"/>
     <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}"/>
@@ -65,20 +116,14 @@
                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"/>
             <Border x:Name="Tint" CornerRadius="8" Background="{Binding Accent}" Opacity="0"/>
             <Border x:Name="Ring" CornerRadius="8" BorderThickness="2" BorderBrush="{Binding Accent}" Opacity="0"/>
-            <Border x:Name="Focus" CornerRadius="10" Margin="-3" BorderThickness="2" Visibility="Collapsed"
-                    BorderBrush="{DynamicResource FocusStrokeColorOuterBrush}"/>
             <Grid Margin="12,10">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <Grid Width="32" Height="32" VerticalAlignment="Center">
-                <Ellipse Fill="{Binding Accent}" Opacity="0.16"/>
-                <TextBlock Text="{Binding Glyph}" FontFamily="{StaticResource IconFont}" FontSize="16"
-                           Foreground="{Binding Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </Grid>
-              <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+              <ContentControl Content="{Binding Glyph}" Foreground="{Binding Accent}" Style="{StaticResource IconBadge}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}"/>
               </StackPanel>
@@ -100,9 +145,6 @@
               <Setter TargetName="Tint" Property="Opacity" Value="0.12"/>
               <Setter TargetName="Ring" Property="Opacity" Value="1"/>
             </DataTrigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
-            </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.45"/>
             </Trigger>
@@ -118,13 +160,11 @@
   <!-- Toggle switch on CheckBox. Tag = brush used when on. -->
   <Style x:Key="ToggleSwitch" TargetType="CheckBox">
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource SwitchFocusVisual}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <Grid Width="40" Height="20">
-            <Border x:Name="Focus" CornerRadius="13" Margin="-3" BorderThickness="2" Visibility="Collapsed"
-                    BorderBrush="{DynamicResource FocusStrokeColorOuterBrush}"/>
             <Border x:Name="Track" CornerRadius="10" BorderThickness="1"
                     Background="{DynamicResource ControlAltFillColorSecondaryBrush}"
                     BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"/>
@@ -138,9 +178,6 @@
               <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
               <Setter TargetName="Thumb" Property="Margin" Value="0,0,4,0"/>
               <Setter TargetName="Thumb" Property="Fill" Value="{Binding DataContext.OnAccent, RelativeSource={RelativeSource TemplatedParent}}"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Focus" Property="Visibility" Value="Visible"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.4"/>
@@ -158,14 +195,6 @@
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}"/>
-  </Style>
-
-  <Style x:Key="RowIcon" TargetType="TextBlock">
-    <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
-    <Setter Property="FontSize" Value="16"/>
-    <Setter Property="Width" Value="32"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
   </Style>
 
   <Style x:Key="FooterButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
