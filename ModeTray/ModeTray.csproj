@@ -2,18 +2,24 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <!-- WinForms is kept only for the tray NotifyIcon and Screen/Cursor helpers. -->
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>ID6ModeTray</AssemblyName>
     <RootNamespace>ID6ModeTray</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>assets\id6-mode.ico</ApplicationIcon>
+    <!-- DPI awareness is declared in app.manifest for WPF; WinForms only hosts the NotifyIcon. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="ModeTray.Tests" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
     <!-- Open-source Eclipse Paho M2Mqtt client; ships only a net45 build. -->
     <PackageReference Include="M2Mqtt" Version="4.3.0" NoWarn="NU1701" />
     <None Include="profiles.json" CopyToOutputDirectory="PreserveNewest" />
