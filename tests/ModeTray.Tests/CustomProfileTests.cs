@@ -20,7 +20,11 @@ internal static class CustomProfileTests
         ("Custom profile: editor refuses to write outside the target", EditorRefusesOutsideTarget),
         ("Custom profile: editor writes, clamps and verifies", EditorWritesClampsAndVerifies),
         ("Custom profile: editor reports a mismatch after retries", EditorReportsMismatchAfterRetries),
-        ("Custom profile: editor skips unchanged values", EditorSkipsUnchangedValues)
+        ("Custom profile: editor skips unchanged values", EditorSkipsUnchangedValues),
+        ("Custom profile CLI: status is read-only", CliStatusIsReadOnly),
+        ("Custom profile CLI: set writes and verifies", CliSetWritesAndVerifies),
+        ("Custom profile CLI: set refuses outside the target", CliSetRefusesOutsideTarget),
+        ("Custom profile CLI: bad arguments never open the bridge", CliBadArgumentsNeverOpenBridge)
     ];
 
     private static Dictionary<string, string?> BaseStatus() => new()
@@ -265,6 +269,86 @@ internal static class CustomProfileTests
         var result = bridge.CreateEditor().Apply(2, CustomProfileField.Pl1, 100);
         AssertFalse(result.Sent, "Unchanged value must not be sent.");
         AssertEqual(0, bridge.Published.Count);
+    }
+
+    private static ControlActions CliActions(Func<CustomProfileEditor> createEditor) => new(
+        _ => throw new InvalidOperationException("Not used."),
+        _ => throw new InvalidOperationException("Not used."),
+        _ => throw new InvalidOperationException("Not used."),
+        _ => throw new InvalidOperationException("Not used."),
+        createEditor);
+
+    private static void CliStatusIsReadOnly()
+    {
+        var bridge = new FakeBridge(Status());
+        var output = new List<string>();
+        AssertEqual(0, CommandLineInterface.Run(["--custom-status", "3"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual(0, bridge.Published.Count);
+        AssertTrue(output[0].Contains("可以编辑"), output[0]);
+        AssertTrue(output[1].Contains("OverClockingSwitch=0"), output[1]);
+        AssertTrue(output.Any(line => line.StartsWith("pl1") && line.Contains("100 W") && line.Contains("10–145")), "PL1 line.");
+        AssertTrue(output.Any(line => line.StartsWith("fan-speed") && line.Contains("步进 100")), "Fan speed line.");
+
+        output.Clear();
+        AssertEqual(0, CommandLineInterface.Run(["--custom-status", "1"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertTrue(output[0].Contains("不能编辑"), output[0]);
+    }
+
+    private static void CliSetWritesAndVerifies()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var output = new List<string>();
+        AssertEqual(0, CommandLineInterface.Run(["--custom-set", "3", "pl1", "105"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"PL1\":\"105\"}", bridge.Published.Single());
+        AssertTrue(output.Single().Contains("复读一致"), output.Single());
+
+        AssertEqual(0, CommandLineInterface.Run(["--custom-set", "3", "fan-switch", "on"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"FanSwitchSpeedEnabled\":\"1\"}", bridge.Published[^1]);
+
+        var ignored = new FakeBridge(Status());
+        output.Clear();
+        AssertEqual(
+            CommandLineInterface.FailureExitCode,
+            CommandLineInterface.Run(["--custom-set", "3", "tgp", "90"], output.Add, CliActions(ignored.CreateEditor)));
+        AssertTrue(output[0].Contains("复读不一致"), output[0]);
+    }
+
+    private static void CliSetRefusesOutsideTarget()
+    {
+        var bridge = new FakeBridge(Status(v => v["OperatingMode"] = "0"));
+        var output = new List<string>();
+        AssertEqual(
+            CommandLineInterface.FailureExitCode,
+            CommandLineInterface.Run(["--custom-set", "3", "pl1", "105"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual(0, bridge.Published.Count);
+        AssertTrue(output.Single().StartsWith("失败："), output.Single());
+    }
+
+    private static void CliBadArgumentsNeverOpenBridge()
+    {
+        string[][] invalid =
+        [
+            ["--custom-status"],
+            ["--custom-status", "0"],
+            ["--custom-status", "6"],
+            ["--custom-status", "3", "extra"],
+            ["--custom-set", "3", "pl1"],
+            ["--custom-set", "3", "pl4", "100"],
+            ["--custom-set", "3", "pl1", "abc"],
+            ["--custom-set", "3", "fan-switch", "maybe"],
+            ["--custom-set", "x", "pl1", "100"]
+        ];
+        foreach (var args in invalid)
+        {
+            var output = new List<string>();
+            var exitCode = CommandLineInterface.Run(
+                args,
+                output.Add,
+                CliActions(() => throw new InvalidOperationException("Bridge must not open.")));
+            AssertEqual(CommandLineInterface.UsageExitCode, exitCode);
+            AssertTrue(output.Contains(CustomProfileCli.Usage), $"Usage for: {string.Join(' ', args)}");
+        }
     }
 
     private static ModeState MainState(int operatingMode, int customIndex) =>

@@ -6,7 +6,8 @@ internal sealed record ControlActions(
     Func<string, ModeDefinition> ParseMode,
     Action<ModeDefinition> Switch,
     Action<bool> SetTurboOc,
-    Action<bool> SetFanBoost)
+    Action<bool> SetFanBoost,
+    Func<CustomProfileEditor>? CreateCustomEditor = null)
 {
     public static ControlActions Default { get; } = new(
         ModeDefinition.Parse,
@@ -21,7 +22,8 @@ internal static class CommandLineInterface
     internal const int UsageExitCode = 2;
 
     internal const string Usage =
-        "用法：--switch <模式> | --oc on|off | --fan-boost on|off | --status [--json] | --list [--json]";
+        "用法：--switch <模式> | --oc on|off | --fan-boost on|off | --status [--json] | --list [--json]\n" +
+        CustomProfileCli.Usage;
 
     /// <summary>
     /// Runs any non-empty command line. Never falls back to starting the tray,
@@ -45,6 +47,14 @@ internal static class CommandLineInterface
                     : ex.Message);
                 return FailureExitCode;
             }
+        }
+
+        if (args.Length > 0 && CustomProfileCli.Handles(args[0]))
+        {
+            return CustomProfileCli.Run(
+                args,
+                output,
+                actions?.CreateCustomEditor ?? CustomProfileEditor.CreateDefault);
         }
 
         actions ??= ControlActions.Default;
