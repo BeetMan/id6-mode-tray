@@ -5,8 +5,6 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        Application.ThreadException += (_, eventArgs) =>
-            DiagnosticLog.Write($"Unhandled UI exception: {eventArgs.Exception}");
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
             DiagnosticLog.Write($"Unhandled process exception: {eventArgs.ExceptionObject}");
 
@@ -20,27 +18,31 @@ internal static class Program
         if (!createdNew)
         {
             DiagnosticLog.Write("Tray startup skipped because another instance owns the mutex.");
-            MessageBox.Show("\u6a21\u5f0f\u5207\u6362\u5668\u5df2\u7ecf\u5728\u8fd0\u884c\u3002", "ID6 Mode Tray");
+            System.Windows.MessageBox.Show("模式切换器已经在运行。", "ID6 Mode Tray");
             return;
         }
 
         try
         {
             DiagnosticLog.Write($"Tray startup begin: {Environment.ProcessPath}");
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new TrayApplicationContext());
+            var application = UiBootstrap.CreateApplication();
+            application.DispatcherUnhandledException += (_, eventArgs) =>
+            {
+                DiagnosticLog.Write($"Unhandled UI exception: {eventArgs.Exception}");
+                eventArgs.Handled = true;
+            };
+            using var controller = new TrayController(application);
+            application.Run();
             DiagnosticLog.Write("Tray message loop exited normally.");
         }
         catch (Exception ex)
         {
             DiagnosticLog.Write($"Tray startup failed: {ex}");
-            MessageBox.Show(
+            System.Windows.MessageBox.Show(
                 $"托盘程序启动失败。\n\n{ex.Message}\n\n详细信息已写入 ID6ModeTray.log。",
                 "ID6 Mode Tray",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Error);
         }
     }
 }

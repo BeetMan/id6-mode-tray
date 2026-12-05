@@ -1,12 +1,13 @@
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Text;
-using System.Windows.Forms;
 using ID6ModeTray;
 
 if (args.Length == 2 && args[0] == "--render-popup")
 {
-    return RenderPopup(args[1]);
+    var outputDirectory = Path.GetFullPath(args[1]);
+    UiThread.Run(() => RenderPopupScreenshots(outputDirectory, useLiveState: true));
+    UiThread.Shutdown();
+    return 0;
 }
 if (args.Length == 4 && args[0] == "--lock-worker")
 {
@@ -24,15 +25,11 @@ var tests = new List<(string Name, Action Body)>
     ("Mode state retries a transient malformed file", ModeStateRetriesTransientMalformedFile),
     ("Mode state classifies a locked file", ModeStateClassifiesLockedFile),
     ("Mode state rejects a missing operating mode", ModeStateRejectsMissingOperatingMode),
-    ("Mode popup replaces only custom tiles", ModePopupReplacesOnlyCustomTiles),
     ("Mode catalog starts when initial fingerprinting fails", ModeCatalogStartsWhenInitialFingerprintingFails),
     ("Cleared profile alias does not return from cache", ClearedProfileAliasDoesNotReturnFromCache),
-    ("Mode popup preserves busy status during refresh", ModePopupPreservesBusyStatusDuringRefresh),
     ("Popup placement supports all taskbar edges", PopupPlacementSupportsAllTaskbarEdges),
     ("Popup placement clamps negative and small monitors", PopupPlacementClampsNegativeAndSmallMonitors),
     ("Toast placement supports negative monitor coordinates", ToastPlacementSupportsNegativeMonitorCoordinates),
-    ("Mode tile supports keyboard and accessibility", ModeTileSupportsKeyboardAndAccessibility),
-    ("Mode popup uses compact readable styling", ModePopupUsesCompactReadableStyling),
     ("CLI status emits active mode and JSON state", CliStatusEmitsActiveModeAndJsonState),
     ("CLI list exposes executable command IDs", CliListExposesExecutableCommandIds),
     ("CLI JSON errors have stable failure schema", CliJsonErrorsHaveStableFailureSchema),
@@ -44,7 +41,12 @@ var tests = new List<(string Name, Action Body)>
     ("Publish acknowledgement accepts early confirmation", PublishAcknowledgementAcceptsEarlyConfirmation),
     ("Publish acknowledgement waits for its own message", PublishAcknowledgementWaitsForItsOwnMessage),
     ("CLI rejects unknown arguments without running actions", CliRejectsUnknownArgumentsWithoutRunningActions),
-    ("CLI control commands report success and failure", CliControlCommandsReportSuccessAndFailure)
+    ("CLI control commands report success and failure", CliControlCommandsReportSuccessAndFailure),
+    ("Mode items describe standard and custom modes", ModeItemsDescribeStandardAndCustomModes),
+    ("Popup view model tracks state and busy operations", PopupViewModelTracksStateAndBusyOperations),
+    ("Popup view model reports read errors", PopupViewModelReportsReadErrors),
+    ("Mode palette keeps text contrast in both themes", ModePaletteKeepsTextContrastInBothThemes),
+    ("WPF popup renders every mode in light and dark", WpfPopupRendersEveryModeInLightAndDark)
 };
 var failures = 0;
 foreach (var test in tests)
@@ -60,6 +62,7 @@ foreach (var test in tests)
         Console.WriteLine($"FAIL: {test.Name}: {ex}");
     }
 }
+UiThread.Shutdown();
 Console.WriteLine($"{tests.Count - failures}/{tests.Count} tests passed.");
 return failures == 0 ? 0 : 1;
 
@@ -245,39 +248,6 @@ static void ModeStateRejectsMissingOperatingMode()
     finally { directory.Delete(recursive: true); }
 }
 
-static void ModePopupReplacesOnlyCustomTiles()
-{
-    RunInSta(() =>
-    {
-        var standard = new ModeDefinition("Office", "ACTION", 0, 0);
-        var first = new ModeDefinition("First", "ACTION", 3, 0);
-        var second = new ModeDefinition("Second", "ACTION", 3, 1);
-        var third = new ModeDefinition("Third", "ACTION", 3, 2);
-        using var popup = new ModePopup(
-            new[] { standard, first },
-            _ => { },
-            _ => { },
-            _ => { },
-            () => { },
-            () => { });
-        var tilesField = typeof(ModePopup).GetField(
-            "modeTiles",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        List<(ModeTile Tile, ModeDefinition Mode)> Tiles() =>
-            (List<(ModeTile Tile, ModeDefinition Mode)>)tilesField.GetValue(popup)!;
-        var standardTile = Tiles().Single(entry => entry.Mode.OperatingMode == 0).Tile;
-        var oldCustomTile = Tiles().Single(entry => entry.Mode.OperatingMode == 3).Tile;
-
-        popup.SetModes(new[] { standard, second, third });
-
-        AssertEqual(3, Tiles().Count);
-        AssertTrue(ReferenceEquals(standardTile, Tiles().Single(entry => entry.Mode.OperatingMode == 0).Tile), "Standard tile must be preserved.");
-        AssertTrue(oldCustomTile.IsDisposed, "Removed custom tile must be disposed.");
-        AssertEqual("Second", Tiles().Single(entry => entry.Mode.ProfileIndex == 1).Tile.Text);
-        AssertEqual("Third", Tiles().Single(entry => entry.Mode.ProfileIndex == 2).Tile.Text);
-    });
-}
-
 static void ModeCatalogStartsWhenInitialFingerprintingFails()
 {
     var fingerprintAttempts = 0;
@@ -316,79 +286,6 @@ static void ClearedProfileAliasDoesNotReturnFromCache()
         AssertEqual(0, ControlCenterProfileNames.Load(settings).Count);
     }
     finally { directory.Delete(recursive: true); }
-}
-
-static void ModePopupPreservesBusyStatusDuringRefresh()
-{
-    RunInSta(() =>
-    {
-        using var popup = new ModePopup(
-            new ModeDefinition[] { new("Office", "ACTION", 0, 0) },
-            _ => { }, _ => { }, _ => { }, () => { }, () => { });
-        var statusField = typeof(ModePopup).GetField(
-            "statusLabel",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        var status = (SafeTextLabel)statusField.GetValue(popup)!;
-        var error = new ModeStateError(ModeStateErrorKind.IO, "locked");
-
-        popup.SetBusy(true);
-        var busyText = status.Text;
-        popup.UpdateState(null, error, preserveStatus: true);
-        AssertEqual(busyText, status.Text);
-        popup.SetBusy(false);
-        popup.UpdateState(null, error);
-        AssertEqual(error.UserMessage, status.Text);
-    });
-}
-
-static void RunInSta(Action action)
-{
-    Exception? failure = null;
-    var thread = new Thread(() =>
-    {
-        try { action(); }
-        catch (Exception ex) { failure = ex; }
-    });
-    thread.SetApartmentState(ApartmentState.STA);
-    thread.Start();
-    thread.Join();
-    if (failure is not null) { throw failure; }
-}
-
-static void ModePopupUsesCompactReadableStyling()
-{
-    RunInSta(() =>
-    {
-        using var popup = new ModePopup(
-            new ModeDefinition[] { new("Office", "ACTION", 0, 0) },
-            _ => { }, _ => { }, _ => { }, () => { }, () => { });
-        popup.UpdateState(new ModeState(3, 1, 0, -1, -1, 150, 0));
-        var tilesField = typeof(ModePopup).GetField(
-            "modeTiles",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        var tiles = (List<(ModeTile Tile, ModeDefinition Mode)>)tilesField.GetValue(popup)!;
-        AssertTrue(tiles.All(entry => entry.Tile.Height == 60), "Mode tiles should use compact 60px rows.");
-        var ocButton = (Button)typeof(ModePopup).GetField(
-            "turboOcButton",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .GetValue(popup)!;
-        var contrast = ContrastRatio(ocButton.ForeColor, ocButton.BackColor);
-        AssertTrue(contrast >= 4.5, $"Disabled OC text contrast {contrast:F2} must be at least 4.5:1.");
-    });
-}
-
-static double ContrastRatio(Color foreground, Color background)
-{
-    static double Channel(byte value)
-    {
-        var channel = value / 255.0;
-        return channel <= 0.03928 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
-    }
-    static double Luminance(Color color) =>
-        0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
-    var first = Luminance(foreground);
-    var second = Luminance(background);
-    return (Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05);
 }
 
 static void PopupPlacementSupportsAllTaskbarEdges()
@@ -455,112 +352,6 @@ static void ToastPlacementSupportsNegativeMonitorCoordinates()
             new Rectangle(-1600, 0, 1600, 1120),
             new Size(360, 112),
             18));
-}
-
-static void ModeTileSupportsKeyboardAndAccessibility()
-{
-    RunInSta(() =>
-    {
-        using var tile = new ModeTile("Office");
-        var clicks = 0;
-        tile.Click += (_, _) => clicks++;
-        AssertTrue(tile.TabStop, "Mode tile must participate in tab order.");
-        AssertEqual(AccessibleRole.PushButton, tile.AccessibleRole);
-        AssertEqual("Office", tile.AccessibleName);
-        var onKeyDown = typeof(ModeTile).GetMethod(
-            "OnKeyDown",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        foreach (var key in new[] { Keys.Enter, Keys.Space })
-        {
-            var args = new KeyEventArgs(key);
-            onKeyDown.Invoke(tile, new object[] { args });
-            AssertTrue(args.Handled, "Activation key must be handled.");
-        }
-        AssertEqual(2, clicks);
-        tile.SetSelected(true);
-        AssertTrue(tile.AccessibilityObject.State.HasFlag(AccessibleStates.Selected), "Selected state must be exposed to UIA.");
-        tile.AccessibilityObject.DoDefaultAction();
-        AssertEqual(3, clicks);
-    });
-}
-
-static void PerformLayoutTree(Control control)
-{
-    control.PerformLayout();
-    foreach (Control child in control.Controls)
-    {
-        PerformLayoutTree(child);
-    }
-}
-
-static void DrawControlTree(Control control, Bitmap bitmap, Point parentOrigin)
-{
-    var destination = new Rectangle(
-        parentOrigin.X + control.Location.X,
-        parentOrigin.Y + control.Location.Y,
-        control.Width,
-        control.Height);
-    control.DrawToBitmap(bitmap, destination);
-    foreach (Control child in control.Controls)
-    {
-        DrawControlTree(child, bitmap, destination.Location);
-    }
-}
-
-static void CreateControlTree(Control control)
-{
-    control.CreateControl();
-    foreach (Control child in control.Controls)
-    {
-        CreateControlTree(child);
-    }
-}
-
-static int RenderPopup(string outputPath)
-{
-    RunInSta(() =>
-    {
-        var configuredPath = Path.Combine(
-            Environment.CurrentDirectory,
-            "ModeTray",
-            "profiles.json");
-        var modes = ModeDefinition.Load(
-            configuredPath,
-            ControlCenterPaths.CustomProfiles(),
-            ControlCenterProfileNames.Load());
-        using var popup = new ModePopup(
-            modes,
-            _ => { }, _ => { }, _ => { }, () => { }, () => { });
-        var current = ModeState.Read().State
-            ?? new ModeState(3, 1, 0, -1, -1, 150, 0);
-        popup.UpdateState(current);
-        var content = (FlowLayoutPanel)typeof(ModePopup).GetField(
-            "content",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .GetValue(popup)!;
-        var desiredHeight = content.Padding.Vertical;
-        foreach (Control control in content.Controls)
-        {
-            desiredHeight += control.Height + control.Margin.Vertical;
-        }
-        Console.WriteLine($"Render modes={modes.Count}, controls={content.Controls.Count}, desiredHeight={desiredHeight + popup.Padding.Vertical}");
-        popup.MaximumSize = new Size(5000, 5000);
-        popup.ClientSize = new Size(470, desiredHeight + popup.Padding.Vertical);
-        content.AutoScroll = false;
-        CreateControlTree(popup);
-        PerformLayoutTree(popup);
-        using (var warmUp = new Bitmap(popup.Width, popup.Height))
-        {
-            DrawControlTree(popup, warmUp, Point.Empty);
-        }
-        using var bitmap = new Bitmap(popup.Width, popup.Height);
-        DrawControlTree(popup, bitmap, Point.Empty);
-        var fullPath = Path.GetFullPath(outputPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        bitmap.Save(fullPath, ImageFormat.Png);
-        Console.WriteLine($"Rendered {popup.Width}x{popup.Height} popup to {fullPath}");
-    });
-    return 0;
 }
 
 static void CliStatusEmitsActiveModeAndJsonState()
@@ -819,6 +610,189 @@ static void CliControlCommandsReportSuccessAndFailure()
     AssertTrue(output.Single().StartsWith("失败："), "Unknown profile must report a failure message.");
 }
 
+static void ModeItemsDescribeStandardAndCustomModes()
+{
+    var office = new ModeItemViewModel(new ModeDefinition("办公模式", "A", 0, 0), dark: false);
+    AssertEqual("办公模式", office.Title);
+    AssertEqual("安静 · 省电", office.Subtitle);
+    AssertEqual(ModeKind.Office, office.Kind);
+
+    var named = new ModeItemViewModel(new ModeDefinition("Profile 2 - 静音办公", "A", 3, 1), dark: false);
+    AssertEqual("静音办公", named.Title);
+    AssertEqual("Profile 2", named.Subtitle);
+
+    var bare = new ModeItemViewModel(new ModeDefinition("Profile 4", "A", 3, 3), dark: false);
+    AssertEqual("Profile 4", bare.Title);
+    AssertEqual("自定义 Profile", bare.Subtitle);
+
+    AssertEqual(ModeKind.TurboSilent, ModePalette.KindOf(new ModeDefinition("S", "A", 2, 0, 1, 0)));
+    AssertEqual(ModeKind.TurboExtreme, ModePalette.KindOf(new ModeDefinition("E", "A", 2, 0, 0, 1)));
+}
+
+static PopupViewModel TestPopupViewModel(List<string> calls, bool dark = false) => new(
+    TestModes(),
+    dark,
+    mode => calls.Add($"switch:{mode.CommandId}"),
+    enabled => calls.Add($"oc:{enabled}"),
+    enabled => calls.Add($"fan:{enabled}"),
+    () => calls.Add("refresh"),
+    () => calls.Add("open"),
+    enabled => calls.Add($"startup:{enabled}"),
+    () => calls.Add("exit"));
+
+static void PopupViewModelTracksStateAndBusyOperations()
+{
+    var calls = new List<string>();
+    var vm = TestPopupViewModel(calls);
+    AssertEqual(4, vm.StandardModes.Count);
+    AssertEqual(5, vm.CustomModes.Count);
+    AssertEqual("正在读取状态…", vm.StatusText);
+
+    // Turbo extreme with GPU OC on.
+    vm.UpdateState(new ModeReadResult(new ModeState(2, -1, 0, 0, 1, 150, 0), null));
+    AssertEqual(ModeKind.TurboExtreme, vm.ActiveMode!.Kind);
+    AssertEqual("当前：狂暴 · 极速", vm.StatusText);
+    AssertTrue(vm.TurboOcAvailable && vm.TurboOcOn, "OC must be available and on in turbo with +150.");
+    AssertEqual(1, vm.StandardModes.Count(item => item.IsActive) + vm.CustomModes.Count(item => item.IsActive));
+
+    // Clicking the active mode does nothing; another mode switches.
+    vm.SwitchModeCommand.Execute(vm.ActiveMode);
+    vm.SwitchModeCommand.Execute(vm.StandardModes[0]);
+    vm.ToggleTurboOcCommand.Execute(null);
+    AssertEqual("switch:office|oc:False", string.Join("|", calls));
+
+    // While busy every control is locked and the target shows as pending.
+    vm.BeginOperation("正在切换到 办公模式…", vm.StandardModes[0].Mode);
+    AssertTrue(vm.IsBusy, "Must be busy.");
+    AssertFalse(vm.SwitchModeCommand.CanExecute(vm.StandardModes[1]), "Switching must be locked while busy.");
+    AssertFalse(vm.ToggleTurboOcCommand.CanExecute(null), "OC must be locked while busy.");
+    AssertFalse(vm.ToggleFanBoostCommand.CanExecute(null), "Fan boost must be locked while busy.");
+    AssertTrue(vm.StandardModes[0].IsPending, "Target mode must be pending.");
+    AssertEqual("正在切换到 办公模式…", vm.StatusText);
+    vm.EndOperation();
+    AssertFalse(vm.IsBusy, "Must leave busy state.");
+    AssertFalse(vm.StandardModes[0].IsPending, "Pending must clear.");
+
+    // Outside turbo, OC is unavailable; custom status names the profile.
+    vm.UpdateState(new ModeReadResult(new ModeState(3, 1, 0, -1, -1, 150, 1), null));
+    AssertFalse(vm.TurboOcAvailable, "OC must be unavailable outside turbo.");
+    AssertFalse(vm.TurboOcOn, "OC must read as off outside turbo.");
+    AssertTrue(vm.FanBoostOn, "Fan boost state must be shown.");
+    AssertEqual("当前：Profile 2 · 静音办公", vm.StatusText);
+}
+
+static void PopupViewModelReportsReadErrors()
+{
+    var vm = TestPopupViewModel(new List<string>());
+    var error = new ModeStateError(ModeStateErrorKind.NotFound, "missing");
+    vm.UpdateState(new ModeReadResult(null, error));
+    AssertEqual(error.UserMessage, vm.StatusText);
+    AssertTrue(vm.ActiveMode is null, "No mode may be active without state.");
+    AssertFalse(vm.TurboOcAvailable, "OC must be unavailable without state.");
+}
+
+static void ModePaletteKeepsTextContrastInBothThemes()
+{
+    foreach (var dark in new[] { false, true })
+    {
+        var card = dark ? Color.FromArgb(0x2D, 0x2D, 0x2D) : Color.FromArgb(0xFB, 0xFB, 0xFB);
+        foreach (var kind in new[] { ModeKind.Office, ModeKind.Gaming, ModeKind.TurboSilent, ModeKind.TurboExtreme, ModeKind.Custom })
+        {
+            var accent = ToDrawing(ModePalette.Accent(kind, dark));
+            var onAccent = ToDrawing(ModePalette.OnAccent(dark));
+            AssertTrue(ContrastRatio(onAccent, accent) >= 4.5, $"{kind} dark={dark}: text on accent below 4.5:1.");
+            AssertTrue(ContrastRatio(accent, card) >= 4.5, $"{kind} dark={dark}: accent on card below 4.5:1.");
+        }
+    }
+}
+
+static Color ToDrawing(System.Windows.Media.Color color) => Color.FromArgb(color.A, color.R, color.G, color.B);
+
+static double ContrastRatio(Color foreground, Color background)
+{
+    static double Channel(byte value)
+    {
+        var channel = value / 255.0;
+        return channel <= 0.03928 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+    }
+    static double Luminance(Color color) =>
+        0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
+    var first = Luminance(foreground);
+    var second = Luminance(background);
+    return (Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05);
+}
+
+static void WpfPopupRendersEveryModeInLightAndDark()
+{
+    var directory = Path.Combine(AppContext.BaseDirectory, "test-data", "popup-render");
+    UiThread.Run(() => RenderPopupScreenshots(directory, useLiveState: false));
+    foreach (var name in new[] { "popup-light.png", "popup-dark.png" })
+    {
+        var file = new FileInfo(Path.Combine(directory, name));
+        AssertTrue(file.Exists && file.Length > 10_000, $"{name} must be rendered.");
+    }
+}
+
+static void RenderPopupScreenshots(string directory, bool useLiveState)
+{
+    Directory.CreateDirectory(directory);
+    var modes = useLiveState
+        ? ModeDefinition.Load(
+            Path.Combine(Environment.CurrentDirectory, "ModeTray", "profiles.json"),
+            ControlCenterPaths.CustomProfiles(),
+            ControlCenterProfileNames.Load())
+        : TestModes();
+    var read = useLiveState
+        ? ModeState.Read()
+        : new ModeReadResult(new ModeState(2, -1, 0, 0, 1, 150, 0), null);
+    foreach (var dark in new[] { false, true })
+    {
+        var application = UiBootstrap.CreateApplication();
+#pragma warning disable WPF0001
+        application.ThemeMode = dark ? System.Windows.ThemeMode.Dark : System.Windows.ThemeMode.Light;
+#pragma warning restore WPF0001
+        var vm = new PopupViewModel(modes, dark, _ => { }, _ => { }, _ => { }, () => { }, () => { }, _ => { }, () => { });
+        vm.UpdateState(read);
+        var window = new ModePopupWindow(vm) { Left = -32000, Top = -32000, ShowActivated = false };
+        window.Show();
+        window.UpdateLayout();
+        AssertEqual(modes.Count, CountModeButtons(window));
+        var root = (System.Windows.FrameworkElement)window.Content;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY),
+            dpi.PixelsPerInchX,
+            dpi.PixelsPerInchY,
+            System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        var path = Path.Combine(directory, dark ? "popup-dark.png" : "popup-light.png");
+        using (var stream = File.Create(path))
+        {
+            encoder.Save(stream);
+        }
+        window.CloseForExit();
+        Console.WriteLine($"Rendered {bitmap.PixelWidth}x{bitmap.PixelHeight} to {path}");
+    }
+}
+
+static int CountModeButtons(System.Windows.DependencyObject root)
+{
+    var count = 0;
+    for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+    {
+        var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+        if (child is System.Windows.Controls.Button { DataContext: ModeItemViewModel })
+        {
+            count++;
+        }
+        count += CountModeButtons(child);
+    }
+    return count;
+}
+
 static bool WaitForFile(string path, int timeoutMs)
 {
     var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -877,4 +851,32 @@ static void AssertEqual<T>(T expected, T actual)
     {
         throw new InvalidOperationException($"Expected <{expected}>, actual <{actual}>.");
     }
+}
+
+/// <summary>One long-lived STA thread that owns the WPF Application for all UI tests.</summary>
+static class UiThread
+{
+    private static System.Windows.Threading.Dispatcher? dispatcher;
+
+    public static void Run(Action action)
+    {
+        if (dispatcher is null)
+        {
+            using var ready = new ManualResetEventSlim();
+            var thread = new Thread(() =>
+            {
+                dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                ready.Set();
+                System.Windows.Threading.Dispatcher.Run();
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            ready.Wait();
+        }
+
+        dispatcher!.Invoke(action);
+    }
+
+    public static void Shutdown() => dispatcher?.InvokeShutdown();
 }

@@ -22,6 +22,10 @@
 !ModeTray/scripts/generate-icon.ps1
 !ModeTray/UI/
 !ModeTray/UI/*.cs
+!ModeTray/UI/*.xaml
+!ModeTray/UI/Theme/
+!ModeTray/UI/Theme/*.cs
+!ModeTray/UI/Theme/*.xaml
 !ModeTray/Modes/
 !ModeTray/Modes/*.cs
 !ModeTray/Services/
