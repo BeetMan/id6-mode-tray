@@ -6,9 +6,13 @@ namespace ID6ModeTray;
 
 internal static class IconFactory
 {
-    public static Icon CreateTrayIcon()
+    /// <param name="modeColor">
+    /// Fill for the hexagon when the current mode is known; null keeps the
+    /// brand gradient (state unknown or unreadable).
+    /// </param>
+    public static Icon CreateTrayIcon(Color? modeColor = null)
     {
-        using var bitmap = CreateBitmap(64);
+        using var bitmap = CreateBitmap(64, modeColor);
         var handle = bitmap.GetHicon();
         try
         {
@@ -21,7 +25,7 @@ internal static class IconFactory
         }
     }
 
-    public static Bitmap CreateBitmap(int size)
+    public static Bitmap CreateBitmap(int size, Color? modeColor = null)
     {
         var bitmap = new Bitmap(size, size);
         bitmap.SetResolution(192, 192);
@@ -31,11 +35,13 @@ internal static class IconFactory
 
         var padding = size * 0.08F;
         var bounds = new RectangleF(padding, padding, size - padding * 2, size - padding * 2);
-        using var background = new LinearGradientBrush(
-            bounds,
-            Color.FromArgb(35, 225, 185),
-            Color.FromArgb(36, 120, 255),
-            45F);
+        using Brush background = modeColor is { } solid
+            ? new SolidBrush(solid)
+            : new LinearGradientBrush(
+                bounds,
+                Color.FromArgb(35, 225, 185),
+                Color.FromArgb(36, 120, 255),
+                45F);
         using var shape = Hexagon(bounds);
         graphics.FillPath(background, shape);
 

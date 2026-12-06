@@ -1,0 +1,130 @@
+<Window x:Class="ID6ModeTray.ModePopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal"
+        Title="ID6 Mode Tray" Width="372" SizeToContent="Height"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        AllowsTransparency="True" Background="Transparent" UseLayoutRounding="True">
+  <Border x:Name="Root" CornerRadius="8" BorderThickness="1"
+          Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+          BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+    <Border.LayoutTransform>
+      <!-- Popup size setting (80%-130%) scales the whole panel. -->
+      <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1"/>
+    </Border.LayoutTransform>
+    <DockPanel>
+      <!-- Header -->
+      <Grid DockPanel.Dock="Top" Margin="16,16,16,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Viewbox Width="36" Height="36" VerticalAlignment="Center">
+          <Canvas Width="64" Height="64">
+            <!-- Same fill as the tray icon: current mode color, brand gradient when unknown. -->
+            <Path Data="M19 4h26l15 28-15 28H19L4 32z" Fill="{Binding LogoFill}"/>
+            <Path Data="M17 37l10-14v18l19-20" Stroke="White" StrokeThickness="5"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+          </Canvas>
+        </Viewbox>
+        <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+          <TextBlock Text="ID6 Mode Tray" FontSize="16" FontWeight="SemiBold"/>
+          <!-- DockPanel (not a horizontal StackPanel) so long status text trims instead of overflowing. -->
+          <DockPanel Margin="0,2,0,0">
+            <Ellipse Width="8" Height="8" VerticalAlignment="Center" Margin="0,1,6,0" Fill="{Binding StatusBrush}"/>
+            <TextBlock x:Name="StatusLine" Text="{Binding StatusText}" Style="{StaticResource Caption}"
+                       ToolTip="{Binding StatusText}" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
+        </StackPanel>
+      </Grid>
+
+      <!-- Footer -->
+      <StackPanel DockPanel.Dock="Bottom">
+        <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+        <DockPanel LastChildFill="False" Margin="16,0,16,12">
+          <Button Style="{StaticResource FooterButton}" Command="{Binding RefreshCommand}" AutomationProperties.Name="刷新">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBlock Text="刷新"/>
+            </StackPanel>
+          </Button>
+          <Button Style="{StaticResource FooterButton}" Command="{Binding OpenControlCenterCommand}" AutomationProperties.Name="打开智控中心">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBlock Text="智控中心"/>
+            </StackPanel>
+          </Button>
+          <Button DockPanel.Dock="Right" Style="{StaticResource FooterButton}" Margin="0"
+                  Command="{Binding ExitCommand}" ToolTip="退出" AutomationProperties.Name="退出">
+            <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource IconFont}"/>
+          </Button>
+          <Button x:Name="SettingsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
+                  Command="{Binding OpenSettingsCommand}" ToolTip="设置" AutomationProperties.Name="设置">
+            <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}"/>
+          </Button>
+        </DockPanel>
+      </StackPanel>
+
+      <!-- Scrollable body -->
+      <ScrollViewer x:Name="Body" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                    Focusable="False" Padding="16,0,16,0">
+        <StackPanel>
+          <TextBlock Text="标准模式" Style="{StaticResource SectionHeader}"/>
+          <ItemsControl ItemsSource="{Binding StandardModes}" Focusable="False" KeyboardNavigation.TabNavigation="Continue">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Columns="2" Margin="-2,-2,-2,-2"/>
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Button Style="{StaticResource ModeCard}" Margin="2"
+                        Command="{Binding DataContext.SwitchModeCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                        CommandParameter="{Binding}"/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <TextBlock Text="性能开关" Style="{StaticResource SectionHeader}"/>
+          <Border Style="{StaticResource SettingRow}">
+            <DockPanel>
+              <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center"
+                        IsChecked="{Binding TurboOcOn, Mode=OneWay}" Tag="{Binding TurboOcAccent}"
+                        Command="{Binding ToggleTurboOcCommand}" AutomationProperties.Name="GPU 超频 +150 MHz"/>
+              <TextBlock Text="&#xEC4A;" Style="{StaticResource RowIcon}"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="GPU 超频 +150 MHz" FontSize="14"/>
+                <TextBlock Text="{Binding TurboOcHint}" Style="{StaticResource Caption}"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource SettingRow}" Margin="0">
+            <DockPanel>
+              <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center"
+                        IsChecked="{Binding FanBoostOn, Mode=OneWay}" Tag="{Binding FanBoostAccent}"
+                        Command="{Binding ToggleFanBoostCommand}" AutomationProperties.Name="一键强冷"/>
+              <TextBlock Text="&#xE9CA;" Style="{StaticResource RowIcon}"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="一键强冷" FontSize="14"/>
+                <TextBlock Text="{Binding FanBoostHint}" Style="{StaticResource Caption}"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <StackPanel Visibility="{Binding HasCustomModes, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Text="自定义 Profile" Style="{StaticResource SectionHeader}"/>
+            <ItemsControl ItemsSource="{Binding CustomModes}" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Style="{StaticResource ModeCard}" Margin="0,0,0,4"
+                          Command="{Binding DataContext.SwitchModeCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                          CommandParameter="{Binding}"/>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

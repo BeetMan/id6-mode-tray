@@ -17,11 +17,15 @@
 !ModeTray/assets/
 !ModeTray/assets/id6-mode-icon.svg
 !ModeTray/assets/id6-mode.ico
-!ModeTray/assets/screenshot.jpg
+!ModeTray/assets/screenshot*.jpg
 !ModeTray/scripts/
 !ModeTray/scripts/generate-icon.ps1
 !ModeTray/UI/
 !ModeTray/UI/*.cs
+!ModeTray/UI/*.xaml
+!ModeTray/UI/Theme/
+!ModeTray/UI/Theme/*.cs
+!ModeTray/UI/Theme/*.xaml
 !ModeTray/Modes/
 !ModeTray/Modes/*.cs
 !ModeTray/Services/
