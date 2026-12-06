@@ -57,6 +57,9 @@ internal sealed class CustomFieldViewModel : ObservableObject
 
     public string MaximumText => Format(range.Maximum);
 
+    public string RangeText =>
+        $"{range.Minimum.ToString(CultureInfo.InvariantCulture)} – {Format(range.Maximum)}";
+
     /// <summary>Slider draft. Not written until <see cref="Commit"/>.</summary>
     public double Value
     {
@@ -173,9 +176,9 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         Pl2 = Add(CustomProfileField.Pl2, "PL2", "短时功耗墙，不低于 PL1");
         Tgp = Add(CustomProfileField.GpuTgp, "显卡功耗 (TGP)", "显卡目标功耗");
         DynamicBoostSwitch = Add(CustomProfileField.GpuDynamicBoostSwitch, "Dynamic Boost", "CPU 空闲时把功耗分给显卡");
-        DynamicBoost = Add(CustomProfileField.GpuDynamicBoost, "加成功率", "打开 Dynamic Boost 后可调");
+        DynamicBoost = Add(CustomProfileField.GpuDynamicBoost, "加成功率", "显卡额外可用功耗");
         FanSwitch = Add(CustomProfileField.FanSwitchSpeedEnabled, "风扇灵敏度", "自定义风扇转速变化的快慢");
-        FanSpeed = Add(CustomProfileField.FanSwitchSpeed, "变化间隔", "每变化 0.5% 转速所用时间，越小越灵敏");
+        FanSpeed = Add(CustomProfileField.FanSwitchSpeed, "变化间隔", "每 0.5% 转速用时，越小越灵敏");
 
         RefreshCommand = new RelayCommand(_ => Track(LoadAsync()), _ => !IsBusy && SelectedProfile is not null);
         ActivateCommand = new RelayCommand(_ => Track(ActivateAsync()), _ => CanActivate);
