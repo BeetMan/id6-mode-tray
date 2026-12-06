@@ -69,11 +69,21 @@ internal sealed class CustomFieldViewModel : ObservableObject
             if (Set(ref draft, value))
             {
                 Raise(nameof(DisplayValue));
+                Raise(nameof(WarningText));
+                Raise(nameof(HasWarning));
             }
         }
     }
 
     public string DisplayValue => confirmed is null && !isAvailable ? "—" : Format((int)Math.Round(draft));
+
+    /// <summary>Vendor-style overclocking warning when the draft exceeds the safe threshold.</summary>
+    public string? WarningText =>
+        OverclockWarnings.ThresholdFor(Field) is { } threshold && draft > threshold
+            ? $"超过 {threshold} {Info.Unit} 可能导致画面异常、死机或蓝屏"
+            : null;
+
+    public bool HasWarning => WarningText is not null;
 
     public bool IsOn => confirmed == 1;
 
@@ -135,6 +145,147 @@ internal sealed class CustomFieldViewModel : ObservableObject
             : $"{value.ToString(CultureInfo.InvariantCulture)} {Info.Unit}";
 }
 
+/// <summary>One point of a fan curve: a vertical slider for the duty at one temperature level.</summary>
+internal sealed class FanPointViewModel : ObservableObject
+{
+    private double value;
+
+    public FanPointViewModel(FanCurveViewModel curve, int index, string label)
+    {
+        Curve = curve;
+        Index = index;
+        Label = label;
+    }
+
+    public FanCurveViewModel Curve { get; }
+
+    public int Index { get; }
+
+    public string Label { get; }
+
+    public double Value
+    {
+        get => value;
+        set
+        {
+            if (Math.Abs(this.value - value) > 0.001)
+            {
+                Curve.MovePoint(Index, (int)Math.Round(value));
+            }
+        }
+    }
+
+    public string Display => $"{(int)Math.Round(value)}%";
+
+    public bool IsEnabled => Curve.IsEnabled;
+
+    public string AutomationName => $"{Curve.Title} {Label}，{Display}";
+
+    internal void SetValue(int duty)
+    {
+        if (Math.Abs(value - duty) > 0.001)
+        {
+            value = duty;
+            Raise(nameof(Value));
+            Raise(nameof(Display));
+            Raise(nameof(AutomationName));
+        }
+    }
+
+    internal void RefreshEnabled() => Raise(nameof(IsEnabled));
+}
+
+/// <summary>
+/// One fan curve (CPU or GPU). Dragging a point pushes its neighbours so the curve never drops as
+/// temperature rises; the whole curve is written when the slider is released.
+/// </summary>
+internal sealed class FanCurveViewModel : ObservableObject
+{
+    private readonly CustomProfileEditorViewModel owner;
+    private int[] confirmed = [];
+    private int[] drafts = [];
+    private bool hasTable;
+    private bool respective;
+
+    public FanCurveViewModel(CustomProfileEditorViewModel owner, FanCurveSide side)
+    {
+        this.owner = owner;
+        Side = side;
+    }
+
+    public FanCurveSide Side { get; }
+
+    public ObservableCollection<FanPointViewModel> Points { get; } = [];
+
+    public string Title => Side == FanCurveSide.Gpu
+        ? "GPU 风扇曲线"
+        : respective ? "CPU 风扇曲线" : "风扇曲线（CPU 与 GPU 共用）";
+
+    public bool IsVisible => owner.IsEditable && hasTable && Points.Count > 0 && (Side == FanCurveSide.Cpu || respective);
+
+    public bool IsEnabled => owner.IsEditable && !owner.IsBusy;
+
+    public IReadOnlyList<int> Drafts => drafts;
+
+    public Brush Accent => owner.Accent;
+
+    internal void MovePoint(int index, int duty)
+    {
+        drafts = FanCurveRules.SetPoint(drafts, index, duty);
+        for (var i = 0; i < Points.Count; i++)
+        {
+            Points[i].SetValue(drafts[i]);
+        }
+    }
+
+    /// <summary>Write the curve if any point differs from the table.</summary>
+    public void Commit()
+    {
+        if (IsEnabled && !drafts.SequenceEqual(confirmed))
+        {
+            owner.SubmitFanCurve(Side, drafts);
+        }
+    }
+
+    internal void Update(FanTableSnapshot? table)
+    {
+        hasTable = table is not null;
+        respective = table?.FanControlRespective ?? false;
+        var count = table is null ? 0 : FanCurveRules.EditablePoints(table, Side);
+        confirmed = table is null ? [] : table.Duties(Side).Take(count).ToArray();
+        drafts = confirmed.ToArray();
+        if (Points.Count != count || (table is not null && Points.Select(point => point.Label)
+                .Where((label, i) => label != FanCurveRules.PointLabel(table, Side, i)).Any()))
+        {
+            Points.Clear();
+            for (var i = 0; i < count; i++)
+            {
+                Points.Add(new FanPointViewModel(this, i, FanCurveRules.PointLabel(table!, Side, i)));
+            }
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            Points[i].SetValue(drafts[i]);
+        }
+
+        RaiseAll();
+        RefreshEnabled();
+    }
+
+    internal void RefreshEnabled()
+    {
+        foreach (var point in Points)
+        {
+            point.RefreshEnabled();
+        }
+
+        Raise(nameof(IsEnabled));
+        Raise(nameof(IsVisible));
+        Raise(nameof(Accent));
+    }
+}
+
 /// <summary>
 /// View model for the custom-profile editor window. All hardware work goes through
 /// <see cref="CustomProfileEditor"/> on a background thread; the profile shown is only edited
@@ -142,12 +293,17 @@ internal sealed class CustomFieldViewModel : ObservableObject
 /// </summary>
 internal sealed class CustomProfileEditorViewModel : ObservableObject
 {
+    public const string OverclockWarning =
+        "打开显卡超频后可以调整核心和显存频率偏移。超频可能导致画面异常、程序崩溃、死机或蓝屏，" +
+        "打开后显卡功耗 (TGP) 和 Dynamic Boost 会由智控中心接管而无法调整。\n\n确定要打开吗？";
+
     private readonly CustomProfileEditor editor;
-    private readonly Func<string, bool> confirmSwitch;
+    private readonly Func<string, bool> confirm;
     private readonly Action? profileActivated;
     private readonly Dictionary<CustomProfileField, CustomFieldViewModel> fields = [];
     private CustomProfileOption? selectedProfile;
     private CustomProfileSnapshot? snapshot;
+    private FanTableSnapshot? fanTable;
     private bool isBusy;
     private bool dark;
     private string statusMessage = "正在读取…";
@@ -159,12 +315,12 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         IEnumerable<ModeDefinition> customModes,
         int? initialIndex,
         bool dark,
-        Func<string, bool> confirmSwitch,
+        Func<string, bool> confirm,
         Action? profileActivated = null)
     {
         this.editor = editor;
         this.dark = dark;
-        this.confirmSwitch = confirmSwitch;
+        this.confirm = confirm;
         this.profileActivated = profileActivated;
         foreach (var mode in customModes.Where(mode => mode.OperatingMode == CustomProfileRules.CustomOperatingMode)
                      .OrderBy(mode => mode.ProfileIndex))
@@ -174,14 +330,26 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
 
         Pl1 = Add(CustomProfileField.Pl1, "PL1", "长时功耗墙");
         Pl2 = Add(CustomProfileField.Pl2, "PL2", "短时功耗墙，不低于 PL1");
+        Pl4 = Add(CustomProfileField.Pl4, "PL4", "瞬时功耗峰值，不低于 PL2");
+        TccSwitch = Add(CustomProfileField.TccSwitch, "温度墙", "限制 CPU 最高温度");
+        Tcc = Add(CustomProfileField.Tcc, "温度上限", "CPU 到达此温度后降频");
         Tgp = Add(CustomProfileField.GpuTgp, "显卡功耗 (TGP)", "显卡目标功耗");
         DynamicBoostSwitch = Add(CustomProfileField.GpuDynamicBoostSwitch, "Dynamic Boost", "CPU 空闲时把功耗分给显卡");
         DynamicBoost = Add(CustomProfileField.GpuDynamicBoost, "加成功率", "显卡额外可用功耗");
+        HwOcSwitch = Add(CustomProfileField.HwOcSwitch, "显卡超频", "打开后可调整核心和显存频率");
+        GpuCore = Add(CustomProfileField.GpuCoreOffset, "核心频率偏移", "在默认频率上增加");
+        GpuMemory = Add(CustomProfileField.GpuMemoryOffset, "显存频率偏移", "在默认频率上增减");
         FanSwitch = Add(CustomProfileField.FanSwitchSpeedEnabled, "风扇灵敏度", "自定义风扇转速变化的快慢");
         FanSpeed = Add(CustomProfileField.FanSwitchSpeed, "变化间隔", "每 0.5% 转速用时，越小越灵敏");
+        CpuCurve = new FanCurveViewModel(this, FanCurveSide.Cpu);
+        GpuCurve = new FanCurveViewModel(this, FanCurveSide.Gpu);
 
         RefreshCommand = new RelayCommand(_ => Track(LoadAsync()), _ => !IsBusy && SelectedProfile is not null);
         ActivateCommand = new RelayCommand(_ => Track(ActivateAsync()), _ => CanActivate);
+        RestoreCommand = new RelayCommand(_ => Track(RestoreAsync()), _ => IsEditable && !IsBusy && fanTable is not null);
+        ToggleRespectiveCommand = new RelayCommand(
+            _ => Track(SetRespectiveAsync(!FanRespective)),
+            _ => IsEditable && !IsBusy && fanTable is not null);
 
         selectedProfile = Profiles.FirstOrDefault(profile => profile.Index == initialIndex) ?? Profiles.FirstOrDefault();
         if (selectedProfile is null)
@@ -197,19 +365,39 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
 
     public CustomFieldViewModel Pl2 { get; }
 
+    public CustomFieldViewModel Pl4 { get; }
+
+    public CustomFieldViewModel TccSwitch { get; }
+
+    public CustomFieldViewModel Tcc { get; }
+
     public CustomFieldViewModel Tgp { get; }
 
     public CustomFieldViewModel DynamicBoostSwitch { get; }
 
     public CustomFieldViewModel DynamicBoost { get; }
 
+    public CustomFieldViewModel HwOcSwitch { get; }
+
+    public CustomFieldViewModel GpuCore { get; }
+
+    public CustomFieldViewModel GpuMemory { get; }
+
     public CustomFieldViewModel FanSwitch { get; }
 
     public CustomFieldViewModel FanSpeed { get; }
 
+    public FanCurveViewModel CpuCurve { get; }
+
+    public FanCurveViewModel GpuCurve { get; }
+
     public RelayCommand RefreshCommand { get; }
 
     public RelayCommand ActivateCommand { get; }
+
+    public RelayCommand RestoreCommand { get; }
+
+    public RelayCommand ToggleRespectiveCommand { get; }
 
     /// <summary>The last started operation, for tests and for the window to await on close.</summary>
     public Task Pending => pending;
@@ -226,6 +414,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             }
 
             snapshot = null;
+            fanTable = null;
             UpdateFields();
             Track(LoadAsync());
         }
@@ -295,13 +484,30 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
 
     public Brush OnAccent => ModePalette.Brush(ModePalette.OnAccent(dark));
 
+    public Brush WarningBrush => ModePalette.Brush(ModePalette.Warning(dark));
+
+    public bool FanRespective => fanTable?.FanControlRespective == true;
+
     // Fan/Status always describes the active profile, so values are only shown once the
     // selected profile is confirmed active; otherwise they would belong to another profile.
-    public bool ShowCpu => IsEditable && (Pl1.IsVisible || Pl2.IsVisible);
+    public bool ShowCpu => IsEditable && (Pl1.IsVisible || Pl2.IsVisible || Pl4.IsVisible);
+
+    public bool ShowTcc => IsEditable && TccSwitch.IsVisible;
 
     public bool ShowGpu => IsEditable && (Tgp.IsVisible || DynamicBoostSwitch.IsVisible);
 
+    /// <summary>Shown when hardware overclocking hides TGP/Dynamic Boost, so the GPU card is not just empty.</summary>
+    public bool ShowGpuPowerLocked => IsEditable && !ShowGpu && HwOcSwitch.IsOn;
+
+    public bool ShowOverclock => IsEditable && HwOcSwitch.IsVisible;
+
+    public bool ShowOverclockUnsupported => IsEditable && !HwOcSwitch.IsVisible;
+
     public bool ShowFan => IsEditable && FanSwitch.IsVisible;
+
+    public bool ShowFanCurves => IsEditable && fanTable is not null;
+
+    public bool ShowTabs => IsEditable;
 
     internal CustomFieldViewModel Field(CustomProfileField field) => fields[field];
 
@@ -318,11 +524,11 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        return RunAsync("正在读取…", () => editor.Read(profile.Index), result =>
+        return RunAsync("正在读取…", () => ReadWithTable(profile.Index), result =>
         {
-            ApplySnapshot(result);
+            ApplySnapshot(result.Snapshot, result.Table);
             // When locked, the gate card already explains why; keep the status line quiet.
-            StatusMessage = result.Gate.IsReady ? "松开滑块或切换开关后立即写入，由智控中心服务保存。" : "";
+            StatusMessage = result.Snapshot.Gate.IsReady ? "松开滑块或切换开关后立即写入，由智控中心服务保存。" : "";
             StatusIsWarning = false;
         });
     }
@@ -334,18 +540,58 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             return;
         }
 
-        if (!confirmSwitch($"{CustomProfileEditor.SwitchWarning}\n\n要切换到 {profile.Label} 吗？"))
+        if (!confirm($"{CustomProfileEditor.SwitchWarning}\n\n要切换到 {profile.Label} 吗？"))
         {
             return;
         }
 
-        await RunAsync($"正在切换到 {profile.Label}…", () => editor.ActivateAndRead(profile.Index), result =>
+        await RunAsync($"正在切换到 {profile.Label}…", () =>
         {
-            ApplySnapshot(result);
-            StatusMessage = result.Gate.IsReady ? $"已切换到 {profile.Label}，可以编辑。" : result.Gate.Message;
-            StatusIsWarning = !result.Gate.IsReady;
+            var activated = editor.ActivateAndRead(profile.Index);
+            return (Snapshot: activated, Table: activated.Gate.IsReady ? editor.ReadFanTable(profile.Index) : null);
+        }, result =>
+        {
+            ApplySnapshot(result.Snapshot, result.Table);
+            StatusMessage = result.Snapshot.Gate.IsReady ? $"已切换到 {profile.Label}，可以编辑。" : result.Snapshot.Gate.Message;
+            StatusIsWarning = !result.Snapshot.Gate.IsReady;
         });
         profileActivated?.Invoke();
+    }
+
+    public Task RestoreAsync()
+    {
+        if (!IsEditable || IsBusy || SelectedProfile is not { } profile)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!confirm($"{CustomProfileEditor.RestoreWarning}\n\n要恢复 {profile.Label} 的默认设置吗？"))
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync("正在恢复默认设置…", () => editor.Restore(profile.Index), result =>
+        {
+            ApplySnapshot(result.After, result.Table);
+            StatusMessage = result.After.Gate.IsReady ? $"{profile.Label} 已恢复默认设置。" : result.After.Gate.Message;
+            StatusIsWarning = !result.After.Gate.IsReady;
+        });
+    }
+
+    public Task SetRespectiveAsync(bool respective)
+    {
+        if (!IsEditable || IsBusy || SelectedProfile is not { } profile || fanTable is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync("正在切换风扇控制方式…", () => editor.SetFanControlRespective(profile.Index, respective), table =>
+        {
+            fanTable = table;
+            UpdateFields();
+            StatusMessage = table.FanControlRespective ? "CPU 和 GPU 风扇已分开控制。" : "CPU 和 GPU 风扇共用一条曲线。";
+            StatusIsWarning = false;
+        });
     }
 
     /// <summary>Write one field (called by sliders on release and by switches).</summary>
@@ -356,10 +602,16 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             return;
         }
 
+        if (field == CustomProfileField.HwOcSwitch && value == 1 && !confirm(OverclockWarning))
+        {
+            UpdateFields();
+            return;
+        }
+
         var info = CustomProfileFields.Get(field);
         Track(RunAsync($"正在写入 {Field(field).Label}…", () => editor.Apply(profile.Index, field, value), result =>
         {
-            ApplySnapshot(result.After);
+            ApplySnapshot(result.After, fanTable);
             var label = Field(field).Label;
             var shown = info.IsSwitch ? (result.Value.Value == 1 ? "开" : "关") : FormatValue(info, result.Value.Value);
             var note = result.Value.WasAdjusted ? $"（{result.Value.Adjustment}）" : "";
@@ -380,6 +632,44 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
                 StatusIsWarning = true;
             }
         }));
+    }
+
+    /// <summary>Write one fan curve (called when a curve point is released).</summary>
+    internal void SubmitFanCurve(FanCurveSide side, IReadOnlyList<int> points)
+    {
+        if (!IsEditable || IsBusy || SelectedProfile is not { } profile || fanTable is null)
+        {
+            return;
+        }
+
+        var curve = side == FanCurveSide.Cpu ? CpuCurve : GpuCurve;
+        var edited = points.ToArray();
+        Track(RunAsync($"正在写入{curve.Title}…", () => editor.ApplyFanCurve(profile.Index, side, edited), result =>
+        {
+            fanTable = result.Table;
+            UpdateFields();
+            if (!result.Sent)
+            {
+                StatusMessage = $"{curve.Title}没有变化，未发送。";
+                StatusIsWarning = false;
+            }
+            else if (result.Verified)
+            {
+                StatusMessage = $"{curve.Title}已写入，复读一致。";
+                StatusIsWarning = false;
+            }
+            else
+            {
+                StatusMessage = $"{curve.Title}已发送，但复读不一致（档位 {string.Join("、", result.MismatchedLevels)}）。";
+                StatusIsWarning = true;
+            }
+        }));
+    }
+
+    private (CustomProfileSnapshot Snapshot, FanTableSnapshot? Table) ReadWithTable(int index)
+    {
+        var read = editor.Read(index);
+        return (read, read.Gate.IsReady ? editor.ReadFanTable(index) : null);
     }
 
     private async Task RunAsync<T>(string busyText, Func<T> work, Action<T> onSuccess)
@@ -409,7 +699,9 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
                 // Someone switched modes underneath us: re-read so the UI locks.
                 try
                 {
-                    ApplySnapshot(await Task.Run(() => editor.Read(SelectedProfile.Index)));
+                    var index = SelectedProfile.Index;
+                    var reread = await Task.Run(() => ReadWithTable(index));
+                    ApplySnapshot(reread.Snapshot, reread.Table);
                 }
                 catch (Exception readError)
                 {
@@ -418,15 +710,16 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             }
             else
             {
-                // Snap sliders and switches back to the last confirmed values.
+                // Snap sliders, switches and curves back to the last confirmed values.
                 UpdateFields();
             }
         }
     }
 
-    private void ApplySnapshot(CustomProfileSnapshot value)
+    private void ApplySnapshot(CustomProfileSnapshot value, FanTableSnapshot? table)
     {
         snapshot = value;
+        fanTable = value.Gate.IsReady ? table : null;
         UpdateFields();
     }
 
@@ -437,6 +730,8 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             field.Update(snapshot);
         }
 
+        CpuCurve.Update(IsEditable ? fanTable : null);
+        GpuCurve.Update(IsEditable ? fanTable : null);
         RefreshDerived();
     }
 
@@ -447,6 +742,8 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             field.RefreshEnabled();
         }
 
+        CpuCurve.RefreshEnabled();
+        GpuCurve.RefreshEnabled();
         Raise(nameof(IsEditable));
         Raise(nameof(CanActivate));
         Raise(nameof(GateMessage));
@@ -456,11 +753,21 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         Raise(nameof(StatusBrush));
         Raise(nameof(Accent));
         Raise(nameof(OnAccent));
+        Raise(nameof(WarningBrush));
+        Raise(nameof(FanRespective));
         Raise(nameof(ShowCpu));
+        Raise(nameof(ShowTcc));
         Raise(nameof(ShowGpu));
+        Raise(nameof(ShowGpuPowerLocked));
+        Raise(nameof(ShowOverclock));
+        Raise(nameof(ShowOverclockUnsupported));
         Raise(nameof(ShowFan));
+        Raise(nameof(ShowFanCurves));
+        Raise(nameof(ShowTabs));
         RefreshCommand.NotifyCanExecuteChanged();
         ActivateCommand.NotifyCanExecuteChanged();
+        RestoreCommand.NotifyCanExecuteChanged();
+        ToggleRespectiveCommand.NotifyCanExecuteChanged();
     }
 
     private void Track(Task task) => pending = task;

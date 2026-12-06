@@ -39,9 +39,14 @@ internal partial class CustomProfileEditorWindow : Window
 
     private static void Commit(object sender)
     {
-        if (sender is Slider { DataContext: CustomFieldViewModel field })
+        switch (sender)
         {
-            field.Commit();
+            case Slider { DataContext: CustomFieldViewModel field }:
+                field.Commit();
+                break;
+            case Slider { DataContext: FanPointViewModel point }:
+                point.Curve.Commit();
+                break;
         }
     }
 

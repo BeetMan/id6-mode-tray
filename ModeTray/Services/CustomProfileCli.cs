@@ -12,16 +12,22 @@ internal static class CustomProfileCli
 {
     internal const string Usage =
         "用法：--custom-status <1-5> | --custom-set <1-5> <字段> <值>\n" +
-        "字段：pl1 pl2 tgp db-switch db fan-switch fan-speed（开关用 on/off）";
+        "字段：pl1 pl2 pl4 tcc-switch tcc tgp db-switch db oc-switch gpu-core gpu-mem fan-switch fan-speed（开关用 on/off）";
 
     private static readonly IReadOnlyDictionary<string, CustomProfileField> FieldNames =
         new Dictionary<string, CustomProfileField>(StringComparer.OrdinalIgnoreCase)
         {
             ["pl1"] = CustomProfileField.Pl1,
             ["pl2"] = CustomProfileField.Pl2,
+            ["pl4"] = CustomProfileField.Pl4,
+            ["tcc-switch"] = CustomProfileField.TccSwitch,
+            ["tcc"] = CustomProfileField.Tcc,
             ["tgp"] = CustomProfileField.GpuTgp,
             ["db-switch"] = CustomProfileField.GpuDynamicBoostSwitch,
             ["db"] = CustomProfileField.GpuDynamicBoost,
+            ["oc-switch"] = CustomProfileField.HwOcSwitch,
+            ["gpu-core"] = CustomProfileField.GpuCoreOffset,
+            ["gpu-mem"] = CustomProfileField.GpuMemoryOffset,
             ["fan-switch"] = CustomProfileField.FanSwitchSpeedEnabled,
             ["fan-speed"] = CustomProfileField.FanSwitchSpeed
         };
