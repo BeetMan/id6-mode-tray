@@ -186,7 +186,7 @@ internal sealed class TrayController : IDisposable
             modeCatalog.Modes,
             active,
             theme.AppsDark,
-            message => window is not null && CustomProfileEditorWindow.ConfirmSwitch(window, message),
+            request => window is not null && ConfirmDialog.Ask(window, request, theme.AppsDark),
             RefreshState);
         window = new CustomProfileEditorWindow(editorModel);
         window.Closed += (_, _) =>

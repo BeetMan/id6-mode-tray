@@ -415,8 +415,8 @@ internal static class CustomProfileTests
         Func<string, bool>? confirm = null,
         Action? activated = null)
     {
-        var viewModel = new CustomProfileEditorViewModel(
-            editor, CustomModes, initialIndex, dark: false, confirm ?? (_ => false), activated);
+        Func<ConfirmRequest, bool> ask = confirm is null ? _ => false : request => confirm(request.Message);
+        var viewModel = new CustomProfileEditorViewModel(editor, CustomModes, initialIndex, dark: false, ask, activated);
         viewModel.LoadAsync().GetAwaiter().GetResult();
         return viewModel;
     }
@@ -853,6 +853,25 @@ internal static class CustomProfileTests
                 }
 
                 popup.CloseForExit();
+
+                var dialog = new ConfirmDialog(
+                    new ConfirmRequest("切换到 Profile 2 - 静音办公？", CustomProfileEditor.SwitchWarning, "切换"), dark)
+                {
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                    Left = -32000,
+                    Top = -32000,
+                    ShowActivated = false
+                };
+                dialog.Show();
+                dialog.UpdateLayout();
+                var cancel = (System.Windows.Controls.Button)dialog.FindName("CancelButton");
+                AssertTrue(cancel.IsDefault && cancel.IsCancel, "Cancel is the safe default.");
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    SaveWindow(dialog, Path.Combine(directory, dark ? "confirm-dark.png" : "confirm-light.png"));
+                }
+
+                dialog.Close();
             }
         });
     }

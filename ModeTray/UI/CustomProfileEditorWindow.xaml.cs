@@ -18,11 +18,6 @@ internal partial class CustomProfileEditorWindow : Window
         };
     }
 
-    /// <summary>Confirmation shown before switching profile, since switching applies it immediately.</summary>
-    public static bool ConfirmSwitch(Window owner, string message) =>
-        MessageBox.Show(owner, message, "切换 Profile", MessageBoxButton.YesNo, MessageBoxImage.Warning,
-            MessageBoxResult.No) == MessageBoxResult.Yes;
-
     private void OnSliderDragCompleted(object sender, DragCompletedEventArgs e) => Commit(sender);
 
     // A click on the track moves the thumb without a drag; commit after WPF has applied the move.

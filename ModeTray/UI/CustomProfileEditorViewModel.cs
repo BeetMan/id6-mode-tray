@@ -295,10 +295,10 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
 {
     public const string OverclockWarning =
         "打开显卡超频后可以调整核心和显存频率偏移。超频可能导致画面异常、程序崩溃、死机或蓝屏，" +
-        "打开后显卡功耗 (TGP) 和 Dynamic Boost 会由智控中心接管而无法调整。\n\n确定要打开吗？";
+        "打开后显卡功耗 (TGP) 和 Dynamic Boost 会由智控中心接管而无法调整。";
 
     private readonly CustomProfileEditor editor;
-    private readonly Func<string, bool> confirm;
+    private readonly Func<ConfirmRequest, bool> confirm;
     private readonly Action? profileActivated;
     private readonly Dictionary<CustomProfileField, CustomFieldViewModel> fields = [];
     private CustomProfileOption? selectedProfile;
@@ -315,7 +315,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         IEnumerable<ModeDefinition> customModes,
         int? initialIndex,
         bool dark,
-        Func<string, bool> confirm,
+        Func<ConfirmRequest, bool> confirm,
         Action? profileActivated = null)
     {
         this.editor = editor;
@@ -540,7 +540,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             return;
         }
 
-        if (!confirm($"{CustomProfileEditor.SwitchWarning}\n\n要切换到 {profile.Label} 吗？"))
+        if (!confirm(new ConfirmRequest($"切换到 {profile.Label}？", CustomProfileEditor.SwitchWarning, "切换")))
         {
             return;
         }
@@ -565,7 +565,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        if (!confirm($"{CustomProfileEditor.RestoreWarning}\n\n要恢复 {profile.Label} 的默认设置吗？"))
+        if (!confirm(new ConfirmRequest($"恢复 {profile.Label} 的默认设置？", CustomProfileEditor.RestoreWarning, "恢复默认")))
         {
             return Task.CompletedTask;
         }
@@ -602,7 +602,8 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
             return;
         }
 
-        if (field == CustomProfileField.HwOcSwitch && value == 1 && !confirm(OverclockWarning))
+        if (field == CustomProfileField.HwOcSwitch && value == 1 &&
+            !confirm(new ConfirmRequest("打开显卡超频？", OverclockWarning, "打开超频")))
         {
             UpdateFields();
             return;
