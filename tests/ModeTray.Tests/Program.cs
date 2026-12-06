@@ -53,6 +53,7 @@ var tests = new List<(string Name, Action Body)>
     ("Header logo follows the current mode color", HeaderLogoFollowsTheCurrentModeColor),
     ("Popup entrance slides in from the taskbar edge", PopupEntranceSlidesInFromTheTaskbarEdge)
 };
+tests.AddRange(CustomProfileTests.All);
 var failures = 0;
 foreach (var test in tests)
 {

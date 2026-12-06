@@ -1,6 +1,4 @@
-using System.Text.Json;
 using uPLibrary.Networking.M2Mqtt;
-using uPLibrary.Networking.M2Mqtt.Messages;
 
 namespace ID6ModeTray;
 
@@ -9,25 +7,9 @@ internal static class ModeSwitcher
     public static void Switch(ModeDefinition mode)
     {
         using var controlLock = ControlOperationLock.Enter();
-        var client = new MqttClient(
-            "127.0.0.1",
-            13688,
-            false,
-            null,
-            null,
-            MqttSslProtocols.None);
+        var client = GcuBridgeConnection.Connect("switch");
         try
         {
-            var result = client.Connect(
-                "PluginClient_19",
-                "PluginClient_User_19",
-                "PluginClient_Pwd888881772688_19");
-            DiagnosticLog.Write($"MQTT connect result={result}, connected={client.IsConnected}");
-            if (result != 0 || !client.IsConnected)
-            {
-                throw new InvalidOperationException($"无法连接 GCUBridge，MQTT 返回码 {result}。");
-            }
-
             PublishAndWait(client, new
             {
                 Action = mode.Action,
@@ -59,10 +41,7 @@ internal static class ModeSwitcher
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            GcuBridgeConnection.Disconnect(client);
         }
     }
 
@@ -81,25 +60,9 @@ internal static class ModeSwitcher
             throw new InvalidOperationException("GPU OC 只能在狂暴模式下切换。");
         }
 
-        var client = new MqttClient(
-            "127.0.0.1",
-            13688,
-            false,
-            null,
-            null,
-            MqttSslProtocols.None);
+        var client = GcuBridgeConnection.Connect("OC");
         try
         {
-            var result = client.Connect(
-                "PluginClient_19",
-                "PluginClient_User_19",
-                "PluginClient_Pwd888881772688_19");
-            DiagnosticLog.Write($"MQTT OC connect result={result}, connected={client.IsConnected}");
-            if (result != 0 || !client.IsConnected)
-            {
-                throw new InvalidOperationException($"无法连接 GCUBridge，MQTT 返回码 {result}。");
-            }
-
             var target = enabled ? 150 : 0;
             PublishAndWait(client, new
             {
@@ -113,35 +76,16 @@ internal static class ModeSwitcher
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            GcuBridgeConnection.Disconnect(client);
         }
     }
 
     public static void SetFanBoost(bool enabled)
     {
         using var controlLock = ControlOperationLock.Enter();
-        var client = new MqttClient(
-            "127.0.0.1",
-            13688,
-            false,
-            null,
-            null,
-            MqttSslProtocols.None);
+        var client = GcuBridgeConnection.Connect("fan boost");
         try
         {
-            var result = client.Connect(
-                "PluginClient_19",
-                "PluginClient_User_19",
-                "PluginClient_Pwd888881772688_19");
-            DiagnosticLog.Write($"MQTT fan boost connect result={result}, connected={client.IsConnected}");
-            if (result != 0 || !client.IsConnected)
-            {
-                throw new InvalidOperationException($"无法连接 GCUBridge，MQTT 返回码 {result}。");
-            }
-
             PublishAndWait(client, new
             {
                 Action = enabled ? "FAN_BOOST_ON" : "FAN_BOOST_OFF"
@@ -153,37 +97,12 @@ internal static class ModeSwitcher
         }
         finally
         {
-            if (client.IsConnected)
-            {
-                client.Disconnect();
-            }
+            GcuBridgeConnection.Disconnect(client);
         }
     }
 
-    private static void PublishAndWait(MqttClient client, object message)
-    {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(message);
-        using var acknowledgement = new PublishAcknowledgement();
-        MqttClient.MqttMsgPublishedEventHandler handler =
-            (_, args) => acknowledgement.OnPublished(args.MessageId, args.IsPublished);
-        client.MqttMsgPublished += handler;
-        try
-        {
-            var messageId = client.Publish(
-                "Fan/Control",
-                payload,
-                MqttMsgBase.QOS_LEVEL_AT_LEAST_ONCE,
-                false);
-            if (!acknowledgement.Wait(messageId, TimeSpan.FromSeconds(3)))
-            {
-                throw new TimeoutException("GCUBridge 未确认收到切换命令。");
-            }
-        }
-        finally
-        {
-            client.MqttMsgPublished -= handler;
-        }
-    }
+    private static void PublishAndWait(MqttClient client, object message) =>
+        GcuBridgeConnection.PublishAndWait(client, message);
 
     private static void WaitForState(Func<ModeState, bool> predicate, TimeSpan timeout)
     {

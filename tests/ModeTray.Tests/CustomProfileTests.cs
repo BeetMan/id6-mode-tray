@@ -1,0 +1,724 @@
+using System.Text;
+using System.Text.Json;
+using ID6ModeTray;
+
+/// <summary>Custom-profile editor tests. No MQTT or hardware: the bridge is a fake.</summary>
+internal static class CustomProfileTests
+{
+    public static IEnumerable<(string Name, Action Body)> All =>
+    [
+        ("Custom profile: Fan/Status parses strings, nulls and booleans", ParsesFanStatus),
+        ("Custom profile: ranges clamp and snap to step", RangesClampAndSnap),
+        ("Custom profile: limits come from Fan/Status", LimitsComeFromFanStatus),
+        ("Custom profile: PL1 never exceeds PL2", Pl1NeverExceedsPl2),
+        ("Custom profile: dependent values need their switch", DependentValuesNeedSwitch),
+        ("Custom profile: TGP and Dynamic Boost hidden while overclocking", GpuFieldsHiddenWhileOverclocking),
+        ("Custom profile: payload is one string field", PayloadIsOneStringField),
+        ("Custom profile: gate accepts only the active target profile", GateAcceptsOnlyActiveTarget),
+        ("Custom profile: gate cross-checks a null OperatingMode", GateCrossChecksNullOperatingMode),
+        ("Custom profile: verify reports wrong and unexpected values", VerifyReportsMismatches),
+        ("Custom profile: editor refuses to write outside the target", EditorRefusesOutsideTarget),
+        ("Custom profile: editor writes, clamps and verifies", EditorWritesClampsAndVerifies),
+        ("Custom profile: editor reports a mismatch after retries", EditorReportsMismatchAfterRetries),
+        ("Custom profile: editor skips unchanged values", EditorSkipsUnchangedValues),
+        ("Custom profile CLI: status is read-only", CliStatusIsReadOnly),
+        ("Custom profile CLI: set writes and verifies", CliSetWritesAndVerifies),
+        ("Custom profile CLI: set refuses outside the target", CliSetRefusesOutsideTarget),
+        ("Custom profile CLI: bad arguments never open the bridge", CliBadArgumentsNeverOpenBridge),
+        ("Custom editor UI: loads and enables only the active profile", EditorUiLoadsActiveProfile),
+        ("Custom editor UI: locked profile sends nothing", EditorUiLockedProfileSendsNothing),
+        ("Custom editor UI: slider commit clamps and snaps back", EditorUiSliderCommitClamps),
+        ("Custom editor UI: switch unlocks its slider", EditorUiSwitchUnlocksSlider),
+        ("Custom editor UI: switching profile needs confirmation", EditorUiSwitchNeedsConfirmation),
+        ("Custom editor UI: mismatch is shown as a warning", EditorUiMismatchIsWarning),
+        ("Custom profile: switch waits for Fan/Status to catch up", SwitchWaitsForFanStatus),
+        ("Custom editor UI: window renders bound controls", EditorUiWindowRenders)
+    ];
+
+    private static Dictionary<string, string?> BaseStatus() => new()
+    {
+        ["OperatingMode"] = "3",
+        ["CustomProfileIndex"] = "2",
+        ["ProfileName"] = "Mode4_Profile3",
+        ["OverClockingSwitch"] = "0",
+        ["CPU_PL1"] = "100",
+        ["CPU_PL1Minimum"] = "10",
+        ["CPU_PL1Maximum"] = "145",
+        ["CPU_PL2"] = "120",
+        ["CPU_PL2Minimum"] = "10",
+        ["CPU_PL2Maximum"] = "145",
+        ["GPU_ConfigurableTGPTarget"] = "115",
+        ["GPU_ConfigurableTGPMinimum"] = "65",
+        ["GPU_ConfigurableTGPMaximum"] = "115",
+        ["GPU_DynamicBoostSwitch"] = "1",
+        ["GPU_DynamicBoost"] = "25",
+        ["GPU_DynamicBoostMinimum"] = "5",
+        ["GPU_DynamicBoostMaximum"] = "25",
+        ["FAN_FanSwitchSpeedEnabled"] = "0",
+        ["FAN_FanSwitchSpeed"] = "300"
+    };
+
+    private static FanStatusSnapshot Status(Action<Dictionary<string, string?>>? change = null)
+    {
+        var values = BaseStatus();
+        change?.Invoke(values);
+        return FanStatusSnapshot.FromValues(values);
+    }
+
+    private static void ParsesFanStatus()
+    {
+        var status = FanStatusSnapshot.Parse(
+            "{\"IsAC\":true,\"OperatingMode\":null,\"CustomProfileIndex\":\"1\",\"CPU_PL1\":\"45\",\"GameWhitelistSwitch\":0}");
+        AssertEqual<int?>(null, status.OperatingMode);
+        AssertEqual<int?>(1, status.CustomProfileIndex);
+        AssertEqual<int?>(45, CustomProfileRules.CurrentValue(status, CustomProfileField.Pl1));
+        AssertEqual("true", status.Get("IsAC"));
+        AssertEqual<int?>(0, status.GetInt("GameWhitelistSwitch"));
+        AssertThrows<JsonException>(() => FanStatusSnapshot.Parse("not json"));
+    }
+
+    private static void RangesClampAndSnap()
+    {
+        var fan = CustomProfileFields.FanSwitchSpeedRange;
+        AssertEqual(100, fan.Clamp(0));
+        AssertEqual(100, fan.Clamp(149));
+        AssertEqual(200, fan.Clamp(150));
+        AssertEqual(12700, fan.Clamp(99999));
+        AssertEqual(1500, fan.Clamp(1500));
+        AssertEqual(10, new ValueRange(10, 145).Clamp(-5));
+        AssertEqual(145, new ValueRange(10, 145).Clamp(1000));
+        // Maximum off the step grid snaps down, never above Maximum.
+        AssertEqual(110, new ValueRange(10, 115, 50).Clamp(115));
+    }
+
+    private static void LimitsComeFromFanStatus()
+    {
+        var narrow = Status(v =>
+        {
+            v["GPU_ConfigurableTGPMinimum"] = "80";
+            v["GPU_ConfigurableTGPMaximum"] = "90";
+        });
+        var tgp = CustomProfileRules.Normalize(narrow, CustomProfileField.GpuTgp, 115);
+        AssertEqual(90, tgp.Value);
+        AssertTrue(tgp.WasAdjusted, "Clamped value must say it was adjusted.");
+        AssertEqual(80, CustomProfileRules.Normalize(narrow, CustomProfileField.GpuTgp, 10).Value);
+
+        var low = CustomProfileRules.Normalize(Status(), CustomProfileField.GpuDynamicBoost, 1);
+        AssertEqual(5, low.Value);
+
+        var missing = Status(v => v.Remove("CPU_PL1Maximum"));
+        AssertFalse(CustomProfileRules.IsAvailable(missing, CustomProfileField.Pl1), "No limits, no edit.");
+        AssertThrows<InvalidOperationException>(
+            () => CustomProfileRules.Normalize(missing, CustomProfileField.Pl1, 50));
+
+        var emptyTgp = Status(v => v["GPU_ConfigurableTGPMinimum"] = "115");
+        AssertFalse(CustomProfileRules.IsAvailable(emptyTgp, CustomProfileField.GpuTgp), "Empty TGP range is hidden.");
+
+        var fan = CustomProfileRules.Normalize(
+            Status(v => v["FAN_FanSwitchSpeedEnabled"] = "1"), CustomProfileField.FanSwitchSpeed, 1234);
+        AssertEqual(1200, fan.Value);
+    }
+
+    private static void Pl1NeverExceedsPl2()
+    {
+        var status = Status(); // PL1 100, PL2 120
+        var pl1 = CustomProfileRules.Normalize(status, CustomProfileField.Pl1, 130);
+        AssertEqual(120, pl1.Value);
+        AssertTrue(pl1.Adjustment!.Contains("PL2"), "PL1 adjustment must name PL2.");
+        AssertEqual(110, CustomProfileRules.Normalize(status, CustomProfileField.Pl1, 110).Value);
+
+        var pl2 = CustomProfileRules.Normalize(status, CustomProfileField.Pl2, 90);
+        AssertEqual(100, pl2.Value);
+        AssertEqual(140, CustomProfileRules.Normalize(status, CustomProfileField.Pl2, 140).Value);
+        AssertEqual(100, CustomProfileRules.Normalize(status, CustomProfileField.Pl1, 100).Value);
+    }
+
+    private static void DependentValuesNeedSwitch()
+    {
+        AssertThrows<InvalidOperationException>(
+            () => CustomProfileRules.Normalize(Status(), CustomProfileField.FanSwitchSpeed, 500));
+        AssertThrows<InvalidOperationException>(() => CustomProfileRules.Normalize(
+            Status(v => v["GPU_DynamicBoostSwitch"] = "0"), CustomProfileField.GpuDynamicBoost, 10));
+        AssertEqual(1, CustomProfileRules.Normalize(Status(), CustomProfileField.FanSwitchSpeedEnabled, 7).Value);
+        AssertEqual(0, CustomProfileRules.Normalize(Status(), CustomProfileField.GpuDynamicBoostSwitch, -1).Value);
+    }
+
+    private static void GpuFieldsHiddenWhileOverclocking()
+    {
+        var oc = Status(v => v["OverClockingSwitch"] = "1");
+        AssertFalse(CustomProfileRules.IsAvailable(oc, CustomProfileField.GpuTgp), "TGP hidden while OC.");
+        AssertFalse(CustomProfileRules.IsAvailable(oc, CustomProfileField.GpuDynamicBoost), "DB hidden while OC.");
+        AssertFalse(CustomProfileRules.IsAvailable(oc, CustomProfileField.GpuDynamicBoostSwitch), "DB switch hidden while OC.");
+        AssertTrue(CustomProfileRules.IsAvailable(oc, CustomProfileField.Pl1), "PL1 unaffected by OC.");
+    }
+
+    private static void PayloadIsOneStringField()
+    {
+        AssertEqual(
+            "{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"PL1\":\"105\"}",
+            Encoding.UTF8.GetString(CustomProfileRules.BuildPayload(CustomProfileField.Pl1, 105)));
+        var expected = new Dictionary<CustomProfileField, string>
+        {
+            [CustomProfileField.Pl1] = "PL1",
+            [CustomProfileField.Pl2] = "PL2",
+            [CustomProfileField.GpuTgp] = "GpuConfigurableTGPTarget",
+            [CustomProfileField.GpuDynamicBoostSwitch] = "GpuDynamicBoostSwitch",
+            [CustomProfileField.GpuDynamicBoost] = "GpuDynamicBoost",
+            [CustomProfileField.FanSwitchSpeedEnabled] = "FanSwitchSpeedEnabled",
+            [CustomProfileField.FanSwitchSpeed] = "FanSwitchSpeed"
+        };
+        AssertEqual(expected.Count, Enum.GetValues<CustomProfileField>().Length);
+        foreach (var (field, wireName) in expected)
+        {
+            using var document = JsonDocument.Parse(CustomProfileRules.BuildPayload(field, 1));
+            var properties = document.RootElement.EnumerateObject().ToList();
+            AssertEqual(2, properties.Count);
+            AssertEqual("Action", properties[0].Name);
+            AssertEqual("SET_OPERATING_MODE_DETAIL", properties[0].Value.GetString());
+            AssertEqual(wireName, properties[1].Name);
+            AssertEqual(JsonValueKind.String, properties[1].Value.ValueKind);
+            AssertEqual("1", properties[1].Value.GetString());
+        }
+    }
+
+    private static void GateAcceptsOnlyActiveTarget()
+    {
+        AssertEqual(CustomProfileGateStatus.Ready, CustomProfileRules.CheckGate(Status(), 2, null, null).Status);
+        AssertEqual(CustomProfileGateStatus.WrongProfile, CustomProfileRules.CheckGate(Status(), 1, null, null).Status);
+        foreach (var mode in new[] { "0", "1", "2" })
+        {
+            AssertEqual(
+                CustomProfileGateStatus.NotCustomMode,
+                CustomProfileRules.CheckGate(Status(v => v["OperatingMode"] = mode), 2, 3, MainState(3, 2)).Status);
+        }
+
+        var nameMismatch = Status(v => v["ProfileName"] = "Mode4_Profile2");
+        AssertEqual(CustomProfileGateStatus.WrongProfile, CustomProfileRules.CheckGate(nameMismatch, 2, null, null).Status);
+        var noIndex = Status(v => v.Remove("CustomProfileIndex"));
+        AssertEqual(CustomProfileGateStatus.Unknown, CustomProfileRules.CheckGate(noIndex, 2, null, null).Status);
+    }
+
+    private static void GateCrossChecksNullOperatingMode()
+    {
+        var nullMode = Status(v => v["OperatingMode"] = null);
+        AssertEqual(CustomProfileGateStatus.Unknown, CustomProfileRules.CheckGate(nullMode, 2, null, null).Status);
+        AssertEqual(CustomProfileGateStatus.Ready, CustomProfileRules.CheckGate(nullMode, 2, 3, null).Status);
+        AssertEqual(CustomProfileGateStatus.Ready, CustomProfileRules.CheckGate(nullMode, 2, null, MainState(3, 2)).Status);
+        AssertEqual(CustomProfileGateStatus.NotCustomMode, CustomProfileRules.CheckGate(nullMode, 2, 0, null).Status);
+        AssertEqual(CustomProfileGateStatus.NotCustomMode, CustomProfileRules.CheckGate(nullMode, 2, 3, MainState(1, 2)).Status);
+        AssertEqual(CustomProfileGateStatus.Unknown, CustomProfileRules.CheckGate(nullMode, 2, 3, MainState(3, 1)).Status);
+    }
+
+    private static void VerifyReportsMismatches()
+    {
+        var before = Status();
+        AssertEqual(0, CustomProfileRules.Verify(before, Status(v => v["CPU_PL1"] = "105"), CustomProfileField.Pl1, 105).Count);
+
+        var notApplied = CustomProfileRules.Verify(before, before, CustomProfileField.Pl1, 105);
+        AssertEqual(1, notApplied.Count);
+        AssertFalse(notApplied[0].Unexpected, "Written field mismatch is not 'unexpected'.");
+        AssertEqual("100", notApplied[0].Actual);
+
+        var sideEffect = CustomProfileRules.Verify(
+            before,
+            Status(v => { v["CPU_PL1"] = "105"; v["GPU_DynamicBoost"] = "20"; }),
+            CustomProfileField.Pl1,
+            105);
+        AssertEqual(CustomProfileField.GpuDynamicBoost, sideEffect.Single().Field);
+        AssertTrue(sideEffect[0].Unexpected, "Other field change is unexpected.");
+    }
+
+    private static void EditorRefusesOutsideTarget()
+    {
+        var bridge = new FakeBridge(Status(v => v["OperatingMode"] = "1"));
+        var editor = bridge.CreateEditor();
+        var error = AssertThrows<CustomProfileGateException>(() => editor.Apply(2, CustomProfileField.Pl1, 105));
+        AssertEqual(CustomProfileGateStatus.NotCustomMode, error.Gate.Status);
+        AssertEqual(0, bridge.Published.Count);
+
+        bridge = new FakeBridge(Status());
+        AssertThrows<CustomProfileGateException>(() => bridge.CreateEditor().Apply(0, CustomProfileField.Pl1, 50));
+        AssertEqual(0, bridge.Published.Count);
+
+        bridge = new FakeBridge(Status(v => v["OperatingMode"] = null)) { MainOption = MainState(3, 1) };
+        AssertThrows<CustomProfileGateException>(() => bridge.CreateEditor().Apply(2, CustomProfileField.Pl1, 50));
+        AssertEqual(0, bridge.Published.Count);
+        AssertEqual(1, bridge.LocksTaken);
+    }
+
+    private static void EditorWritesClampsAndVerifies()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var result = bridge.CreateEditor().Apply(2, CustomProfileField.Pl2, 999);
+
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"PL2\":\"145\"}", bridge.Published.Single());
+        AssertTrue(result.Sent, "Value must be sent.");
+        AssertTrue(result.Value.WasAdjusted, "999 W must be clamped.");
+        AssertTrue(result.Verified, "Post-write GETSTATUS should match.");
+        AssertEqual<int?>(145, result.After.Value(CustomProfileField.Pl2));
+        AssertEqual(2, bridge.StatusRequests);
+        AssertTrue(bridge.Disposed, "Channel must be closed.");
+    }
+
+    private static void EditorReportsMismatchAfterRetries()
+    {
+        var bridge = new FakeBridge(Status());
+        var result = bridge.CreateEditor().Apply(2, CustomProfileField.GpuTgp, 90);
+        AssertEqual(1, bridge.Published.Count);
+        AssertFalse(result.Verified, "Service ignored the write.");
+        AssertEqual(CustomProfileField.GpuTgp, result.Mismatches.Single().Field);
+        AssertEqual(6, bridge.StatusRequests);
+    }
+
+    private static void EditorSkipsUnchangedValues()
+    {
+        var bridge = new FakeBridge(Status());
+        var result = bridge.CreateEditor().Apply(2, CustomProfileField.Pl1, 100);
+        AssertFalse(result.Sent, "Unchanged value must not be sent.");
+        AssertEqual(0, bridge.Published.Count);
+    }
+
+    private static ControlActions CliActions(Func<CustomProfileEditor> createEditor) => new(
+        _ => throw new InvalidOperationException("Not used."),
+        _ => throw new InvalidOperationException("Not used."),
+        _ => throw new InvalidOperationException("Not used."),
+        _ => throw new InvalidOperationException("Not used."),
+        createEditor);
+
+    private static void CliStatusIsReadOnly()
+    {
+        var bridge = new FakeBridge(Status());
+        var output = new List<string>();
+        AssertEqual(0, CommandLineInterface.Run(["--custom-status", "3"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual(0, bridge.Published.Count);
+        AssertTrue(output[0].Contains("可以编辑"), output[0]);
+        AssertTrue(output[1].Contains("OverClockingSwitch=0"), output[1]);
+        AssertTrue(output.Any(line => line.StartsWith("pl1") && line.Contains("100 W") && line.Contains("10–145")), "PL1 line.");
+        AssertTrue(output.Any(line => line.StartsWith("fan-speed") && line.Contains("步进 100")), "Fan speed line.");
+
+        output.Clear();
+        AssertEqual(0, CommandLineInterface.Run(["--custom-status", "1"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertTrue(output[0].Contains("不能编辑"), output[0]);
+    }
+
+    private static void CliSetWritesAndVerifies()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var output = new List<string>();
+        AssertEqual(0, CommandLineInterface.Run(["--custom-set", "3", "pl1", "105"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"PL1\":\"105\"}", bridge.Published.Single());
+        AssertTrue(output.Single().Contains("复读一致"), output.Single());
+
+        AssertEqual(0, CommandLineInterface.Run(["--custom-set", "3", "fan-switch", "on"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"FanSwitchSpeedEnabled\":\"1\"}", bridge.Published[^1]);
+
+        var ignored = new FakeBridge(Status());
+        output.Clear();
+        AssertEqual(
+            CommandLineInterface.FailureExitCode,
+            CommandLineInterface.Run(["--custom-set", "3", "tgp", "90"], output.Add, CliActions(ignored.CreateEditor)));
+        AssertTrue(output[0].Contains("复读不一致"), output[0]);
+    }
+
+    private static void CliSetRefusesOutsideTarget()
+    {
+        var bridge = new FakeBridge(Status(v => v["OperatingMode"] = "0"));
+        var output = new List<string>();
+        AssertEqual(
+            CommandLineInterface.FailureExitCode,
+            CommandLineInterface.Run(["--custom-set", "3", "pl1", "105"], output.Add, CliActions(bridge.CreateEditor)));
+        AssertEqual(0, bridge.Published.Count);
+        AssertTrue(output.Single().StartsWith("失败："), output.Single());
+    }
+
+    private static void CliBadArgumentsNeverOpenBridge()
+    {
+        string[][] invalid =
+        [
+            ["--custom-status"],
+            ["--custom-status", "0"],
+            ["--custom-status", "6"],
+            ["--custom-status", "3", "extra"],
+            ["--custom-set", "3", "pl1"],
+            ["--custom-set", "3", "pl4", "100"],
+            ["--custom-set", "3", "pl1", "abc"],
+            ["--custom-set", "3", "fan-switch", "maybe"],
+            ["--custom-set", "x", "pl1", "100"]
+        ];
+        foreach (var args in invalid)
+        {
+            var output = new List<string>();
+            var exitCode = CommandLineInterface.Run(
+                args,
+                output.Add,
+                CliActions(() => throw new InvalidOperationException("Bridge must not open.")));
+            AssertEqual(CommandLineInterface.UsageExitCode, exitCode);
+            AssertTrue(output.Contains(CustomProfileCli.Usage), $"Usage for: {string.Join(' ', args)}");
+        }
+    }
+
+    private static readonly ModeDefinition[] CustomModes =
+    [
+        new("Profile 1 - 静音高性能", "OPERATING_CUSTOM_MODE", 3, 0),
+        new("Profile 2 - 静音办公", "OPERATING_CUSTOM_MODE", 3, 1),
+        new("Profile 3 - 静音游戏", "OPERATING_CUSTOM_MODE", 3, 2),
+        new("办公模式", "OPERATING_OFFICE_MODE", 0, 0)
+    ];
+
+    private static CustomProfileEditorViewModel EditorViewModel(
+        CustomProfileEditor editor,
+        int? initialIndex = 2,
+        Func<string, bool>? confirm = null,
+        Action? activated = null)
+    {
+        var viewModel = new CustomProfileEditorViewModel(
+            editor, CustomModes, initialIndex, dark: false, confirm ?? (_ => false), activated);
+        viewModel.LoadAsync().GetAwaiter().GetResult();
+        return viewModel;
+    }
+
+    private static void EditorUiLoadsActiveProfile()
+    {
+        var bridge = new FakeBridge(Status());
+        var vm = EditorViewModel(bridge.CreateEditor());
+        AssertEqual(3, vm.Profiles.Count);
+        AssertEqual(2, vm.SelectedProfile!.Index);
+        AssertTrue(vm.IsEditable, "Active profile must be editable.");
+        AssertFalse(vm.CanActivate, "No switch needed for the active profile.");
+        AssertEqual<int?>(100, vm.Pl1.Confirmed);
+        AssertEqual(100.0, vm.Pl1.Value);
+        AssertEqual(10.0, vm.Pl1.Minimum);
+        AssertEqual(145.0, vm.Pl1.Maximum);
+        AssertEqual("100 W", vm.Pl1.DisplayValue);
+        AssertTrue(vm.Pl1.IsEnabled && vm.Tgp.IsEnabled && vm.DynamicBoost.IsEnabled, "Values enabled.");
+        AssertFalse(vm.FanSpeed.IsEnabled, "Fan speed locked while its switch is off.");
+        AssertEqual(100.0, vm.FanSpeed.Step);
+        AssertEqual(0, bridge.Published.Count);
+    }
+
+    private static void EditorUiLockedProfileSendsNothing()
+    {
+        var bridge = new FakeBridge(Status());
+        var vm = EditorViewModel(bridge.CreateEditor(), initialIndex: 0);
+        AssertFalse(vm.IsEditable, "Inactive profile must be locked.");
+        AssertTrue(vm.CanActivate, "Inactive profile offers a switch.");
+        AssertTrue(vm.GateIsWarning, "Gate shows a warning.");
+        AssertFalse(vm.Pl1.IsEnabled, "Sliders locked.");
+        AssertFalse(vm.ShowCpu || vm.ShowGpu || vm.ShowFan, "Another profile's values are hidden.");
+        AssertTrue(vm.GateMessage.Contains("切换后"), vm.GateMessage);
+        vm.Pl1.Value = 50;
+        vm.Pl1.Commit();
+        vm.FanSwitch.ToggleCommand.Execute(null);
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual(0, bridge.Published.Count);
+
+        var office = new FakeBridge(Status(v => v["OperatingMode"] = "0"));
+        var officeVm = EditorViewModel(office.CreateEditor());
+        AssertFalse(officeVm.IsEditable, "Office mode must be locked.");
+        AssertTrue(officeVm.CanActivate, "Office mode offers a switch.");
+    }
+
+    private static void EditorUiSliderCommitClamps()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var vm = EditorViewModel(bridge.CreateEditor());
+        vm.Pl1.Value = 130; // above PL2 = 120
+        vm.Pl1.Commit();
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"PL1\":\"120\"}", bridge.Published.Single());
+        AssertEqual(120.0, vm.Pl1.Value);
+        AssertEqual<int?>(120, vm.Pl1.Confirmed);
+        AssertTrue(vm.StatusMessage.Contains("PL2"), vm.StatusMessage);
+        AssertTrue(vm.StatusIsWarning, "Adjusted value is flagged.");
+
+        vm.Pl1.Commit(); // unchanged draft: nothing new is sent
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual(1, bridge.Published.Count);
+    }
+
+    private static void EditorUiSwitchUnlocksSlider()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var vm = EditorViewModel(bridge.CreateEditor());
+        vm.FanSwitch.ToggleCommand.Execute(null);
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"FanSwitchSpeedEnabled\":\"1\"}", bridge.Published.Single());
+        AssertTrue(vm.FanSwitch.IsOn, "Switch shows on after verify.");
+        AssertTrue(vm.FanSpeed.IsEnabled, "Fan speed unlocked.");
+        vm.FanSpeed.Value = 1500;
+        vm.FanSpeed.Commit();
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"FanSwitchSpeed\":\"1500\"}", bridge.Published[^1]);
+        AssertTrue(vm.StatusMessage.Contains("复读一致"), vm.StatusMessage);
+    }
+
+    private static void EditorUiSwitchNeedsConfirmation()
+    {
+        var bridge = new FakeBridge(Status());
+        string? asked = null;
+        var vm = EditorViewModel(bridge.CreateSwitchingEditor(), initialIndex: 1, confirm: message => { asked = message; return false; });
+        vm.ActivateAsync().GetAwaiter().GetResult();
+        AssertTrue(asked!.Contains(CustomProfileEditor.SwitchWarning), "Warning shown before switching.");
+        AssertEqual(0, bridge.Activations.Count);
+        AssertFalse(vm.IsEditable, "Declined switch keeps the editor locked.");
+
+        var activated = 0;
+        vm = EditorViewModel(bridge.CreateSwitchingEditor(), initialIndex: 1, confirm: _ => true, activated: () => activated++);
+        vm.ActivateAsync().GetAwaiter().GetResult();
+        AssertEqual(1, bridge.Activations.Single());
+        AssertEqual(1, activated);
+        AssertTrue(vm.IsEditable, "Editable after switching.");
+        AssertEqual(0, bridge.Published.Count);
+    }
+
+    private static void SwitchWaitsForFanStatus()
+    {
+        var bridge = new FakeBridge(Status()) { SwitchLagReads = 3, MainOption = MainState(3, 2) };
+        var snapshot = bridge.CreateSwitchingEditor().ActivateAndRead(1);
+        AssertEqual(CustomProfileGateStatus.Ready, snapshot.Gate.Status);
+        AssertEqual<int?>(1, snapshot.Status.CustomProfileIndex);
+        AssertEqual(4, bridge.StatusRequests);
+
+        var vm = EditorViewModel(new FakeBridge(Status()) { SwitchLagReads = 2, MainOption = MainState(3, 2) }
+            .CreateSwitchingEditor(), initialIndex: 1, confirm: _ => true);
+        vm.ActivateAsync().GetAwaiter().GetResult();
+        AssertTrue(vm.IsEditable, "Editor unlocks once Fan/Status reports the new profile.");
+        AssertTrue(vm.ShowCpu, "Values appear after the switch.");
+    }
+
+    private static void EditorUiMismatchIsWarning()
+    {
+        var bridge = new FakeBridge(Status()); // the fake service ignores writes
+        var vm = EditorViewModel(bridge.CreateEditor());
+        vm.Tgp.Value = 90;
+        vm.Tgp.Commit();
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual(1, bridge.Published.Count);
+        AssertTrue(vm.StatusIsWarning, "Mismatch is a warning.");
+        AssertTrue(vm.StatusMessage.Contains("复读不一致"), vm.StatusMessage);
+        AssertEqual(115.0, vm.Tgp.Value);
+    }
+
+    private static void EditorUiWindowRenders()
+    {
+        var directory = Environment.GetEnvironmentVariable("ID6_RENDER_DIR");
+        UiThread.Run(() =>
+        {
+            foreach (var dark in new[] { false, true })
+            {
+                var application = UiBootstrap.CreateApplication();
+#pragma warning disable WPF0001
+                application.ThemeMode = dark ? System.Windows.ThemeMode.Dark : System.Windows.ThemeMode.Light;
+#pragma warning restore WPF0001
+                var bridge = new FakeBridge(Status(v => v["FAN_FanSwitchSpeedEnabled"] = "1"));
+                var vm = new CustomProfileEditorViewModel(bridge.CreateEditor(), CustomModes, dark ? 0 : 2, dark, _ => false);
+                var window = new CustomProfileEditorWindow(vm)
+                {
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                    Left = -32000,
+                    Top = -32000,
+                    ShowActivated = false
+                };
+                window.Show();
+                PumpUntil(vm.Pending);
+                window.UpdateLayout();
+                var sliders = FindAll<System.Windows.Controls.Slider>(window);
+                // Locked: no values are shown, since Fan/Status describes another profile.
+                AssertEqual(dark ? 0 : 5, sliders.Count);
+                AssertEqual(dark ? 0 : 5, sliders.Count(slider => slider.IsEnabled));
+                AssertEqual(dark ? 0 : 2, FindAll<System.Windows.Controls.CheckBox>(window).Count(box => box.IsEnabled));
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                    SaveWindow(window, Path.Combine(directory, dark ? "editor-dark-locked.png" : "editor-light.png"));
+                }
+
+                window.Close();
+
+                var opened = 0;
+                var popupVm = new PopupViewModel(CustomModes, dark, _ => { }, _ => { }, _ => { }, () => { }, () => { },
+                    _ => { }, () => { }, null, () => opened++);
+                popupVm.UpdateState(new ModeReadResult(MainState(3, 2), null));
+                var popup = new ModePopupWindow(popupVm) { Left = -32000, Top = -32000, ShowActivated = false };
+                popup.Show();
+                popup.UpdateLayout();
+                var editButton = (System.Windows.Controls.Button)popup.FindName("EditCustomButton");
+                AssertTrue(editButton.IsVisible, "Popup shows the edit button next to custom profiles.");
+                editButton.Command.Execute(null);
+                AssertEqual(1, opened);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    SaveWindow(popup, Path.Combine(directory, dark ? "popup-dark.png" : "popup-light.png"));
+                }
+
+                popup.CloseForExit();
+            }
+        });
+    }
+
+    private static void PumpUntil(Task task)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        task.ContinueWith(_ => dispatcher.BeginInvoke(() => frame.Continue = false), TaskScheduler.Default);
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static List<T> FindAll<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
+    {
+        var found = new List<T>();
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T match && (child is not System.Windows.UIElement element || element.IsVisible))
+            {
+                found.Add(match);
+            }
+
+            found.AddRange(FindAll<T>(child));
+        }
+
+        return found;
+    }
+
+    private static void SaveWindow(System.Windows.Window window, string path)
+    {
+        var root = (System.Windows.FrameworkElement)System.Windows.Media.VisualTreeHelper.GetChild(window, 0);
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(root);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY),
+            dpi.PixelsPerInchX,
+            dpi.PixelsPerInchY,
+            System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+    }
+
+    private static ModeState MainState(int operatingMode, int customIndex) =>
+        new(operatingMode, customIndex, 0, -1, -1, 0, 0);
+
+    private sealed class FakeBridge(FanStatusSnapshot initial) : ICustomProfileChannel
+    {
+        private static readonly IReadOnlyDictionary<string, string> StatusKeyByWireName =
+            CustomProfileFields.All.ToDictionary(info => info.WireName, info => info.StatusKey);
+
+        private readonly Dictionary<string, string?> values = CustomProfileFields.All
+            .SelectMany(info => new[] { info.StatusKey, info.MinimumKey, info.MaximumKey })
+            .Concat(["OperatingMode", "CustomProfileIndex", "ProfileName", "OverClockingSwitch"])
+            .Where(key => key is not null && initial.Get(key) is not null)
+            .Distinct()
+            .ToDictionary(key => key!, key => initial.Get(key!));
+
+        public List<string> Published { get; } = [];
+        public int StatusRequests { get; private set; }
+        public int LocksTaken { get; private set; }
+        public bool Disposed { get; private set; }
+        public ModeState? MainOption { get; set; }
+
+        /// <summary>How many GETSTATUS replies still show the old profile after a switch.</summary>
+        public int SwitchLagReads { get; init; }
+
+        private int? pendingSwitch;
+        private int readsUntilSwitch;
+        public int? TrayMode { get; init; }
+        public Action<Dictionary<string, string?>, string, string>? OnPublish { get; set; }
+
+        public List<int> Activations { get; } = [];
+
+        /// <summary>Editor whose profile switch makes the fake service report the new profile.</summary>
+        public CustomProfileEditor CreateSwitchingEditor() => new(
+            () => this,
+            () => MainOption,
+            index =>
+            {
+                Activations.Add(index);
+                // Like the real service: MainOption flips at once, Fan/Status lags and first
+                // reports OperatingMode=null with the old profile.
+                MainOption = MainState(3, index);
+                values["OperatingMode"] = null;
+                pendingSwitch = index;
+                readsUntilSwitch = SwitchLagReads;
+            },
+            () => { LocksTaken++; return new NoopLease(); },
+            _ => { });
+
+        public CustomProfileEditor CreateEditor() => new(
+            () => this,
+            () => MainOption,
+            _ => throw new InvalidOperationException("Tests never switch profiles."),
+            () => { LocksTaken++; return new NoopLease(); },
+            _ => { });
+
+        public FanStatusReading RequestStatus()
+        {
+            StatusRequests++;
+            if (pendingSwitch is { } index && readsUntilSwitch-- <= 0)
+            {
+                values["OperatingMode"] = "3";
+                values["CustomProfileIndex"] = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                values["ProfileName"] = CustomProfileRules.ExpectedProfileName(index);
+                pendingSwitch = null;
+            }
+
+            return new FanStatusReading(FanStatusSnapshot.FromValues(values), TrayMode);
+        }
+
+        public void Publish(byte[] payload)
+        {
+            var text = Encoding.UTF8.GetString(payload);
+            Published.Add(text);
+            using var document = JsonDocument.Parse(text);
+            var field = document.RootElement.EnumerateObject().Skip(1).Single();
+            OnPublish?.Invoke(values, StatusKeyByWireName[field.Name], field.Value.GetString()!);
+        }
+
+        public void Dispose() => Disposed = true;
+
+        private sealed class NoopLease : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
+    }
+
+    private static T AssertThrows<T>(Action action) where T : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (T ex)
+        {
+            return ex;
+        }
+
+        throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+
+    private static void AssertTrue(bool value, string message)
+    {
+        if (!value)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private static void AssertFalse(bool value, string message) => AssertTrue(!value, message);
+
+    private static void AssertEqual<T>(T expected, T actual)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+        {
+            throw new InvalidOperationException($"Expected <{expected}> but was <{actual}>.");
+        }
+    }
+}
