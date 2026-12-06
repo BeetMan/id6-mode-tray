@@ -24,7 +24,14 @@ internal static class CustomProfileTests
         ("Custom profile CLI: status is read-only", CliStatusIsReadOnly),
         ("Custom profile CLI: set writes and verifies", CliSetWritesAndVerifies),
         ("Custom profile CLI: set refuses outside the target", CliSetRefusesOutsideTarget),
-        ("Custom profile CLI: bad arguments never open the bridge", CliBadArgumentsNeverOpenBridge)
+        ("Custom profile CLI: bad arguments never open the bridge", CliBadArgumentsNeverOpenBridge),
+        ("Custom editor UI: loads and enables only the active profile", EditorUiLoadsActiveProfile),
+        ("Custom editor UI: locked profile sends nothing", EditorUiLockedProfileSendsNothing),
+        ("Custom editor UI: slider commit clamps and snaps back", EditorUiSliderCommitClamps),
+        ("Custom editor UI: switch unlocks its slider", EditorUiSwitchUnlocksSlider),
+        ("Custom editor UI: switching profile needs confirmation", EditorUiSwitchNeedsConfirmation),
+        ("Custom editor UI: mismatch is shown as a warning", EditorUiMismatchIsWarning),
+        ("Custom editor UI: window renders bound controls", EditorUiWindowRenders)
     ];
 
     private static Dictionary<string, string?> BaseStatus() => new()
@@ -351,6 +358,234 @@ internal static class CustomProfileTests
         }
     }
 
+    private static readonly ModeDefinition[] CustomModes =
+    [
+        new("Profile 1 - 静音高性能", "OPERATING_CUSTOM_MODE", 3, 0),
+        new("Profile 2 - 静音办公", "OPERATING_CUSTOM_MODE", 3, 1),
+        new("Profile 3 - 静音游戏", "OPERATING_CUSTOM_MODE", 3, 2),
+        new("办公模式", "OPERATING_OFFICE_MODE", 0, 0)
+    ];
+
+    private static CustomProfileEditorViewModel EditorViewModel(
+        CustomProfileEditor editor,
+        int? initialIndex = 2,
+        Func<string, bool>? confirm = null,
+        Action? activated = null)
+    {
+        var viewModel = new CustomProfileEditorViewModel(
+            editor, CustomModes, initialIndex, dark: false, confirm ?? (_ => false), activated);
+        viewModel.LoadAsync().GetAwaiter().GetResult();
+        return viewModel;
+    }
+
+    private static void EditorUiLoadsActiveProfile()
+    {
+        var bridge = new FakeBridge(Status());
+        var vm = EditorViewModel(bridge.CreateEditor());
+        AssertEqual(3, vm.Profiles.Count);
+        AssertEqual(2, vm.SelectedProfile!.Index);
+        AssertTrue(vm.IsEditable, "Active profile must be editable.");
+        AssertFalse(vm.CanActivate, "No switch needed for the active profile.");
+        AssertEqual<int?>(100, vm.Pl1.Confirmed);
+        AssertEqual(100.0, vm.Pl1.Value);
+        AssertEqual(10.0, vm.Pl1.Minimum);
+        AssertEqual(145.0, vm.Pl1.Maximum);
+        AssertEqual("100 W", vm.Pl1.DisplayValue);
+        AssertTrue(vm.Pl1.IsEnabled && vm.Tgp.IsEnabled && vm.DynamicBoost.IsEnabled, "Values enabled.");
+        AssertFalse(vm.FanSpeed.IsEnabled, "Fan speed locked while its switch is off.");
+        AssertEqual(100.0, vm.FanSpeed.Step);
+        AssertEqual(0, bridge.Published.Count);
+    }
+
+    private static void EditorUiLockedProfileSendsNothing()
+    {
+        var bridge = new FakeBridge(Status());
+        var vm = EditorViewModel(bridge.CreateEditor(), initialIndex: 0);
+        AssertFalse(vm.IsEditable, "Inactive profile must be locked.");
+        AssertTrue(vm.CanActivate, "Inactive profile offers a switch.");
+        AssertTrue(vm.GateIsWarning, "Gate shows a warning.");
+        AssertFalse(vm.Pl1.IsEnabled, "Sliders locked.");
+        AssertFalse(vm.ShowCpu || vm.ShowGpu || vm.ShowFan, "Another profile's values are hidden.");
+        AssertTrue(vm.GateMessage.Contains("切换后"), vm.GateMessage);
+        vm.Pl1.Value = 50;
+        vm.Pl1.Commit();
+        vm.FanSwitch.ToggleCommand.Execute(null);
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual(0, bridge.Published.Count);
+
+        var office = new FakeBridge(Status(v => v["OperatingMode"] = "0"));
+        var officeVm = EditorViewModel(office.CreateEditor());
+        AssertFalse(officeVm.IsEditable, "Office mode must be locked.");
+        AssertTrue(officeVm.CanActivate, "Office mode offers a switch.");
+    }
+
+    private static void EditorUiSliderCommitClamps()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var vm = EditorViewModel(bridge.CreateEditor());
+        vm.Pl1.Value = 130; // above PL2 = 120
+        vm.Pl1.Commit();
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"PL1\":\"120\"}", bridge.Published.Single());
+        AssertEqual(120.0, vm.Pl1.Value);
+        AssertEqual<int?>(120, vm.Pl1.Confirmed);
+        AssertTrue(vm.StatusMessage.Contains("PL2"), vm.StatusMessage);
+        AssertTrue(vm.StatusIsWarning, "Adjusted value is flagged.");
+
+        vm.Pl1.Commit(); // unchanged draft: nothing new is sent
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual(1, bridge.Published.Count);
+    }
+
+    private static void EditorUiSwitchUnlocksSlider()
+    {
+        var bridge = new FakeBridge(Status());
+        bridge.OnPublish = (values, field, value) => values[field] = value;
+        var vm = EditorViewModel(bridge.CreateEditor());
+        vm.FanSwitch.ToggleCommand.Execute(null);
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"FanSwitchSpeedEnabled\":\"1\"}", bridge.Published.Single());
+        AssertTrue(vm.FanSwitch.IsOn, "Switch shows on after verify.");
+        AssertTrue(vm.FanSpeed.IsEnabled, "Fan speed unlocked.");
+        vm.FanSpeed.Value = 1500;
+        vm.FanSpeed.Commit();
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual("{\"Action\":\"SET_OPERATING_MODE_DETAIL\",\"FanSwitchSpeed\":\"1500\"}", bridge.Published[^1]);
+        AssertTrue(vm.StatusMessage.Contains("复读一致"), vm.StatusMessage);
+    }
+
+    private static void EditorUiSwitchNeedsConfirmation()
+    {
+        var bridge = new FakeBridge(Status());
+        string? asked = null;
+        var vm = EditorViewModel(bridge.CreateSwitchingEditor(), initialIndex: 1, confirm: message => { asked = message; return false; });
+        vm.ActivateAsync().GetAwaiter().GetResult();
+        AssertTrue(asked!.Contains(CustomProfileEditor.SwitchWarning), "Warning shown before switching.");
+        AssertEqual(0, bridge.Activations.Count);
+        AssertFalse(vm.IsEditable, "Declined switch keeps the editor locked.");
+
+        var activated = 0;
+        vm = EditorViewModel(bridge.CreateSwitchingEditor(), initialIndex: 1, confirm: _ => true, activated: () => activated++);
+        vm.ActivateAsync().GetAwaiter().GetResult();
+        AssertEqual(1, bridge.Activations.Single());
+        AssertEqual(1, activated);
+        AssertTrue(vm.IsEditable, "Editable after switching.");
+        AssertEqual(0, bridge.Published.Count);
+    }
+
+    private static void EditorUiMismatchIsWarning()
+    {
+        var bridge = new FakeBridge(Status()); // the fake service ignores writes
+        var vm = EditorViewModel(bridge.CreateEditor());
+        vm.Tgp.Value = 90;
+        vm.Tgp.Commit();
+        vm.Pending.GetAwaiter().GetResult();
+        AssertEqual(1, bridge.Published.Count);
+        AssertTrue(vm.StatusIsWarning, "Mismatch is a warning.");
+        AssertTrue(vm.StatusMessage.Contains("复读不一致"), vm.StatusMessage);
+        AssertEqual(115.0, vm.Tgp.Value);
+    }
+
+    private static void EditorUiWindowRenders()
+    {
+        var directory = Environment.GetEnvironmentVariable("ID6_RENDER_DIR");
+        UiThread.Run(() =>
+        {
+            foreach (var dark in new[] { false, true })
+            {
+                var application = UiBootstrap.CreateApplication();
+#pragma warning disable WPF0001
+                application.ThemeMode = dark ? System.Windows.ThemeMode.Dark : System.Windows.ThemeMode.Light;
+#pragma warning restore WPF0001
+                var bridge = new FakeBridge(Status(v => v["FAN_FanSwitchSpeedEnabled"] = "1"));
+                var vm = new CustomProfileEditorViewModel(bridge.CreateEditor(), CustomModes, dark ? 0 : 2, dark, _ => false);
+                var window = new CustomProfileEditorWindow(vm)
+                {
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                    Left = -32000,
+                    Top = -32000,
+                    ShowActivated = false
+                };
+                window.Show();
+                PumpUntil(vm.Pending);
+                window.UpdateLayout();
+                var sliders = FindAll<System.Windows.Controls.Slider>(window);
+                // Locked: no values are shown, since Fan/Status describes another profile.
+                AssertEqual(dark ? 0 : 5, sliders.Count);
+                AssertEqual(dark ? 0 : 5, sliders.Count(slider => slider.IsEnabled));
+                AssertEqual(dark ? 0 : 2, FindAll<System.Windows.Controls.CheckBox>(window).Count(box => box.IsEnabled));
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                    SaveWindow(window, Path.Combine(directory, dark ? "editor-dark-locked.png" : "editor-light.png"));
+                }
+
+                window.Close();
+
+                var opened = 0;
+                var popupVm = new PopupViewModel(CustomModes, dark, _ => { }, _ => { }, _ => { }, () => { }, () => { },
+                    _ => { }, () => { }, null, () => opened++);
+                popupVm.UpdateState(new ModeReadResult(MainState(3, 2), null));
+                var popup = new ModePopupWindow(popupVm) { Left = -32000, Top = -32000, ShowActivated = false };
+                popup.Show();
+                popup.UpdateLayout();
+                var editButton = (System.Windows.Controls.Button)popup.FindName("EditCustomButton");
+                AssertTrue(editButton.IsVisible, "Popup shows the edit button next to custom profiles.");
+                editButton.Command.Execute(null);
+                AssertEqual(1, opened);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    SaveWindow(popup, Path.Combine(directory, dark ? "popup-dark.png" : "popup-light.png"));
+                }
+
+                popup.CloseForExit();
+            }
+        });
+    }
+
+    private static void PumpUntil(Task task)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        task.ContinueWith(_ => dispatcher.BeginInvoke(() => frame.Continue = false), TaskScheduler.Default);
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static List<T> FindAll<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
+    {
+        var found = new List<T>();
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T match && (child is not System.Windows.UIElement element || element.IsVisible))
+            {
+                found.Add(match);
+            }
+
+            found.AddRange(FindAll<T>(child));
+        }
+
+        return found;
+    }
+
+    private static void SaveWindow(System.Windows.Window window, string path)
+    {
+        var root = (System.Windows.FrameworkElement)System.Windows.Media.VisualTreeHelper.GetChild(window, 0);
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(root);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY),
+            dpi.PixelsPerInchX,
+            dpi.PixelsPerInchY,
+            System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+    }
+
     private static ModeState MainState(int operatingMode, int customIndex) =>
         new(operatingMode, customIndex, 0, -1, -1, 0, 0);
 
@@ -373,6 +608,22 @@ internal static class CustomProfileTests
         public ModeState? MainOption { get; init; }
         public int? TrayMode { get; init; }
         public Action<Dictionary<string, string?>, string, string>? OnPublish { get; set; }
+
+        public List<int> Activations { get; } = [];
+
+        /// <summary>Editor whose profile switch makes the fake service report the new profile.</summary>
+        public CustomProfileEditor CreateSwitchingEditor() => new(
+            () => this,
+            () => MainOption,
+            index =>
+            {
+                Activations.Add(index);
+                values["OperatingMode"] = "3";
+                values["CustomProfileIndex"] = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                values["ProfileName"] = CustomProfileRules.ExpectedProfileName(index);
+            },
+            () => { LocksTaken++; return new NoopLease(); },
+            _ => { });
 
         public CustomProfileEditor CreateEditor() => new(
             () => this,

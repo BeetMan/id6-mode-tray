@@ -22,6 +22,8 @@ internal sealed class TrayController : IDisposable
     private readonly DispatcherTimer saveSettingsTimer;
     private readonly AppSettings settings;
     private SettingsWindow? settingsWindow;
+    private CustomProfileEditorWindow? editorWindow;
+    private CustomProfileEditorViewModel? editorViewModel;
     private System.Drawing.Icon? currentIcon;
     private ModeKind? currentIconKind;
     private ModeStateError? lastStateError;
@@ -44,7 +46,8 @@ internal sealed class TrayController : IDisposable
             OpenControlCenter,
             SetStartup,
             Exit,
-            OpenSettings)
+            OpenSettings,
+            OpenCustomEditor)
         {
             StartupEnabled = SafeStartupEnabled(),
             PopupScale = settings.PopupScale
@@ -75,6 +78,7 @@ internal sealed class TrayController : IDisposable
         theme.Changed += (_, _) => application.Dispatcher.BeginInvoke(() =>
         {
             viewModel.SetDark(theme.AppsDark);
+            editorViewModel?.SetDark(theme.AppsDark);
             UpdateTrayIcon(force: true);
         });
 
@@ -110,6 +114,7 @@ internal sealed class TrayController : IDisposable
         refreshTimer.Stop();
         SaveSettings();
         settingsWindow?.Close();
+        editorWindow?.Close();
         theme.Dispose();
         notifyIcon.Visible = false;
         notifyIcon.Dispose();
@@ -161,6 +166,39 @@ internal sealed class TrayController : IDisposable
         window.Show();
         window.UpdateLayout();
         WindowPlacement.PlaceAvoiding(window, popup);
+        window.Activate();
+    }
+
+    private void OpenCustomEditor()
+    {
+        popup.Hide();
+        if (editorWindow is not null)
+        {
+            editorWindow.WindowState = WindowState.Normal;
+            editorWindow.Activate();
+            return;
+        }
+
+        var active = viewModel.ActiveMode is { Kind: ModeKind.Custom } custom ? custom.Mode.ProfileIndex : (int?)null;
+        CustomProfileEditorWindow? window = null;
+        var editorModel = new CustomProfileEditorViewModel(
+            CustomProfileEditor.CreateDefault(),
+            modeCatalog.Modes,
+            active,
+            theme.AppsDark,
+            message => window is not null && CustomProfileEditorWindow.ConfirmSwitch(window, message),
+            RefreshState);
+        window = new CustomProfileEditorWindow(editorModel);
+        window.Closed += (_, _) =>
+        {
+            editorWindow = null;
+            editorViewModel = null;
+            RefreshState();
+        };
+        editorWindow = window;
+        editorViewModel = editorModel;
+        DiagnosticLog.Write("Custom profile editor opened.");
+        window.Show();
         window.Activate();
     }
 

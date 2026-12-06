@@ -102,7 +102,15 @@ ID6ModeTray.exe --list --json
 
 `--status` 显示当前模式、GPU OC 偏移和强冷状态；`--list` 列出可直接传给 `--switch` 的模式 ID。两者都支持 `--json`，JSON 结构包含 `schemaVersion=1`，便于脚本解析。状态文件读取失败时返回非零退出码，并在 JSON 中提供 `error.kind` 和 `error.message`。
 
-### 自定义 Profile 参数（实验性）
+模式切换、GPU OC 和强冷命令使用跨进程控制锁；UI 与 CLI 或多个 CLI 进程同时发起操作时，会串行执行而不是同时写入硬件控制命令。
+
+程序是 WinExe。脚本需要等待查询完成或读取退出码时，请使用输出重定向、管道捕获或显式等待（例如 `Start-Process -Wait -PassThru`），不要仅依赖控制台提示符的返回时间。
+
+## 自定义 Profile 参数编辑（实验性）
+
+在面板的「自定义 Profile」标题旁点击「编辑参数」，可以调整自定义 Profile 的 PL1、PL2、显卡功耗 (TGP)、Dynamic Boost 和风扇灵敏度。松开滑块或切换开关后立即写入，写入后会复读确认，不一致时会提示。只有当前生效的 Profile 才能编辑；选择其他 Profile 时需要先点「切换到此 Profile」，切换会立即应用该 Profile 的设置。修改只通过 MQTT 发送给智控中心服务，由服务自己保存，程序不会写入智控中心的文件。PL4、温度墙、超频、电压、风扇曲线、重命名和恢复默认不在编辑范围内。
+
+### 命令行
 
 ```powershell
 ID6ModeTray.exe --custom-status 3
@@ -111,10 +119,6 @@ ID6ModeTray.exe --custom-set 3 fan-switch on
 ```
 
 `--custom-status N` 只读：向 GCUBridge 发送 `GETSTATUS`，显示 Profile N 能否编辑，以及各参数的当前值和服务给出的范围。`--custom-set N <字段> <值>` 只修改当前生效的自定义 Profile N 的一个参数，字段可以是 `pl1`、`pl2`、`tgp`、`db-switch`、`db`、`fan-switch`、`fan-speed`（开关值用 `on`/`off`）。数值会被限制在服务返回的范围内，并保证 PL1 ≤ PL2。写入后程序会再读一次状态，有不一致就报告并返回 `1`。如果当前不是这个 Profile，命令会拒绝写入，需要先用 `--switch custom:N` 切换（切换会立即应用该 Profile）。修改只通过 MQTT 发送，与智控中心界面的做法相同，由服务自行保存；程序不会写入智控中心的文件。
-
-模式切换、GPU OC 和强冷命令使用跨进程控制锁；UI 与 CLI 或多个 CLI 进程同时发起操作时，会串行执行而不是同时写入硬件控制命令。
-
-程序是 WinExe。脚本需要等待查询完成或读取退出码时，请使用输出重定向、管道捕获或显式等待（例如 `Start-Process -Wait -PassThru`），不要仅依赖控制台提示符的返回时间。
 
 ## 配置文件
 

@@ -142,7 +142,8 @@ internal sealed class PopupViewModel : ObservableObject
         Action openControlCenter,
         Action<bool> setStartup,
         Action exit,
-        Action? openSettings = null)
+        Action? openSettings = null,
+        Action? openCustomEditor = null)
     {
         this.dark = dark;
         this.switchMode = switchMode;
@@ -167,6 +168,7 @@ internal sealed class PopupViewModel : ObservableObject
         });
         ExitCommand = new RelayCommand(_ => exit());
         OpenSettingsCommand = new RelayCommand(_ => openSettings?.Invoke());
+        OpenCustomEditorCommand = new RelayCommand(_ => openCustomEditor?.Invoke(), _ => !IsBusy);
         ResetPopupScaleCommand = new RelayCommand(_ => PopupScale = AppSettings.DefaultPopupScale);
         SetModes(modes);
     }
@@ -190,6 +192,8 @@ internal sealed class PopupViewModel : ObservableObject
     public RelayCommand ExitCommand { get; }
 
     public RelayCommand OpenSettingsCommand { get; }
+
+    public RelayCommand OpenCustomEditorCommand { get; }
 
     public RelayCommand ResetPopupScaleCommand { get; }
 
@@ -387,5 +391,6 @@ internal sealed class PopupViewModel : ObservableObject
         ToggleTurboOcCommand.NotifyCanExecuteChanged();
         ToggleFanBoostCommand.NotifyCanExecuteChanged();
         RefreshCommand.NotifyCanExecuteChanged();
+        OpenCustomEditorCommand.NotifyCanExecuteChanged();
     }
 }
