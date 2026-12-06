@@ -31,6 +31,7 @@ internal static class CustomProfileTests
         ("Custom editor UI: switch unlocks its slider", EditorUiSwitchUnlocksSlider),
         ("Custom editor UI: switching profile needs confirmation", EditorUiSwitchNeedsConfirmation),
         ("Custom editor UI: mismatch is shown as a warning", EditorUiMismatchIsWarning),
+        ("Custom profile: switch waits for Fan/Status to catch up", SwitchWaitsForFanStatus),
         ("Custom editor UI: window renders bound controls", EditorUiWindowRenders)
     ];
 
@@ -474,6 +475,21 @@ internal static class CustomProfileTests
         AssertEqual(0, bridge.Published.Count);
     }
 
+    private static void SwitchWaitsForFanStatus()
+    {
+        var bridge = new FakeBridge(Status()) { SwitchLagReads = 3, MainOption = MainState(3, 2) };
+        var snapshot = bridge.CreateSwitchingEditor().ActivateAndRead(1);
+        AssertEqual(CustomProfileGateStatus.Ready, snapshot.Gate.Status);
+        AssertEqual<int?>(1, snapshot.Status.CustomProfileIndex);
+        AssertEqual(4, bridge.StatusRequests);
+
+        var vm = EditorViewModel(new FakeBridge(Status()) { SwitchLagReads = 2, MainOption = MainState(3, 2) }
+            .CreateSwitchingEditor(), initialIndex: 1, confirm: _ => true);
+        vm.ActivateAsync().GetAwaiter().GetResult();
+        AssertTrue(vm.IsEditable, "Editor unlocks once Fan/Status reports the new profile.");
+        AssertTrue(vm.ShowCpu, "Values appear after the switch.");
+    }
+
     private static void EditorUiMismatchIsWarning()
     {
         var bridge = new FakeBridge(Status()); // the fake service ignores writes
@@ -605,7 +621,13 @@ internal static class CustomProfileTests
         public int StatusRequests { get; private set; }
         public int LocksTaken { get; private set; }
         public bool Disposed { get; private set; }
-        public ModeState? MainOption { get; init; }
+        public ModeState? MainOption { get; set; }
+
+        /// <summary>How many GETSTATUS replies still show the old profile after a switch.</summary>
+        public int SwitchLagReads { get; init; }
+
+        private int? pendingSwitch;
+        private int readsUntilSwitch;
         public int? TrayMode { get; init; }
         public Action<Dictionary<string, string?>, string, string>? OnPublish { get; set; }
 
@@ -618,9 +640,12 @@ internal static class CustomProfileTests
             index =>
             {
                 Activations.Add(index);
-                values["OperatingMode"] = "3";
-                values["CustomProfileIndex"] = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                values["ProfileName"] = CustomProfileRules.ExpectedProfileName(index);
+                // Like the real service: MainOption flips at once, Fan/Status lags and first
+                // reports OperatingMode=null with the old profile.
+                MainOption = MainState(3, index);
+                values["OperatingMode"] = null;
+                pendingSwitch = index;
+                readsUntilSwitch = SwitchLagReads;
             },
             () => { LocksTaken++; return new NoopLease(); },
             _ => { });
@@ -635,6 +660,14 @@ internal static class CustomProfileTests
         public FanStatusReading RequestStatus()
         {
             StatusRequests++;
+            if (pendingSwitch is { } index && readsUntilSwitch-- <= 0)
+            {
+                values["OperatingMode"] = "3";
+                values["CustomProfileIndex"] = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                values["ProfileName"] = CustomProfileRules.ExpectedProfileName(index);
+                pendingSwitch = null;
+            }
+
             return new FanStatusReading(FanStatusSnapshot.FromValues(values), TrayMode);
         }
 

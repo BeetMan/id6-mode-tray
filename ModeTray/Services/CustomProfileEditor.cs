@@ -36,6 +36,8 @@ internal sealed class CustomProfileEditor
         "切换到该 Profile 后会立即应用它的功耗和风扇设置。";
 
     private const int VerifyAttempts = 5;
+    private const int ActivationReadAttempts = 20;
+    private static readonly TimeSpan ActivationReadInterval = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan VerifyInterval = TimeSpan.FromMilliseconds(200);
 
     private readonly Func<ICustomProfileChannel> openChannel;
@@ -85,7 +87,20 @@ internal sealed class CustomProfileEditor
         ArgumentOutOfRangeException.ThrowIfNegative(targetIndex);
         activateProfile(targetIndex);
         DiagnosticLog.Write($"Custom profile editor activated Profile {targetIndex + 1}");
-        return Read(targetIndex);
+
+        // MainOption.json flips first; Fan/Status follows about a second later and may report the
+        // old profile or OperatingMode=null meanwhile. Keep re-reading until it confirms the switch.
+        using var controlLock = enterLock();
+        using var channel = openChannel();
+        var snapshot = ReadSnapshot(channel, targetIndex);
+        for (var attempt = 1; !snapshot.Gate.IsReady && attempt < ActivationReadAttempts; attempt++)
+        {
+            delay(ActivationReadInterval);
+            snapshot = ReadSnapshot(channel, targetIndex);
+        }
+
+        DiagnosticLog.Write($"Custom profile editor after switch: {snapshot.Gate.Status}");
+        return snapshot;
     }
 
     /// <summary>Write one field of the active custom profile and verify it.</summary>
