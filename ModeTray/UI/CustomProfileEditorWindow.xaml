@@ -90,11 +90,36 @@
       </Style.Triggers>
     </Style>
 
-    <!-- Roomier tab headers than the Fluent default. -->
-    <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
-      <Setter Property="Padding" Value="18,8"/>
-      <Setter Property="Margin" Value="0,0,8,0"/>
+    <!-- Windows 11 Settings-style tabs: plain text, accent underline under the selected one.
+         Replaces the Fluent card-style header, which clips when spaced out. -->
+    <Style TargetType="TabItem">
       <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource CardFocusVisual}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Grid Margin="0,0,24,0" Background="Transparent">
+              <ContentPresenter x:Name="Header" ContentSource="Header" Margin="2,6,2,10" HorizontalAlignment="Center"
+                                TextElement.Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+              <Border x:Name="Indicator" Height="3" CornerRadius="1.5" VerticalAlignment="Bottom"
+                      HorizontalAlignment="Center" Width="20" Opacity="0"
+                      Background="{Binding DataContext.Accent, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Header" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+              </Trigger>
+              <!-- Style only the header: properties set on the TabItem are inherited by the whole tab page. -->
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Header" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Setter TargetName="Header" Property="TextElement.FontWeight" Value="SemiBold"/>
+                <Setter TargetName="Indicator" Property="Opacity" Value="1"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
 
     <Style x:Key="CardDivider" TargetType="Border">

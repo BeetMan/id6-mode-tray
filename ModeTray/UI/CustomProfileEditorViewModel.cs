@@ -607,7 +607,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         }
 
         if (field == CustomProfileField.HwOcSwitch && value == 1 &&
-            !confirm(new ConfirmRequest("打开显卡超频？", OverclockWarning, "打开超频")))
+            !confirm(new ConfirmRequest("打开显卡超频？", OverclockWarning + PendingOffsetsNote(), "打开超频")))
         {
             UpdateFields();
             return;
@@ -669,6 +669,17 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
                 StatusIsWarning = true;
             }
         }));
+    }
+
+    /// <summary>
+    /// The offsets stay stored while overclocking is off (their sliders are hidden then), and apply
+    /// as soon as it is switched back on, so the confirmation spells them out.
+    /// </summary>
+    private string PendingOffsetsNote()
+    {
+        string Offset(CustomFieldViewModel field) =>
+            field.Confirmed is { } value ? $"{value:+0;-0;0} MHz" : "—";
+        return $"\n\n打开后会立即应用已保存的偏移：核心 {Offset(GpuCore)}，显存 {Offset(GpuMemory)}。";
     }
 
     private (CustomProfileSnapshot Snapshot, FanTableSnapshot? Table) ReadWithTable(int index)

@@ -721,7 +721,8 @@ internal static class CustomProfileTests
         AssertFalse(vm.GpuCore.IsEnabled, "Offsets locked while OC is off.");
         vm.HwOcSwitch.ToggleCommand.Execute(null);
         vm.Pending.GetAwaiter().GetResult();
-        AssertTrue(asked == CustomProfileEditorViewModel.OverclockWarning, "Asked before enabling OC.");
+        AssertTrue(asked!.StartsWith(CustomProfileEditorViewModel.OverclockWarning), "Asked before enabling OC.");
+        AssertTrue(asked.Contains("核心 0 MHz"), "Confirmation names the stored offsets: " + asked);
         AssertEqual(0, bridge.Published.Count);
 
         answer = true;
