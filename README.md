@@ -71,7 +71,7 @@ https://www.machenike.com/driver/download/?id=344
 
 设置保存在 `%LOCALAPPDATA%\ID6ModeTray\settings.json`，不在程序目录里，更新程序不会丢失。
 
-自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，只显示 `Activated=true` 的槽位。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。打开面板或点击“刷新”时会检测 Profile 与别名变化；单个损坏的 Profile 文件不会影响其他条目。
+自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，和智控中心一样显示全部槽位（`Activated` 只表示该配置改过出厂值，恢复默认后会变回 `false`，不再用来过滤）。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。打开面板或点击“刷新”时会检测 Profile 与别名变化；单个损坏的 Profile 文件不会影响其他条目。
 
 ## 命令行
 
