@@ -29,7 +29,12 @@ internal sealed record FanCurveApplyResult(
     public bool Verified => MismatchedLevels.Count == 0;
 }
 
-internal sealed record CustomProfileRestoreResult(CustomProfileSnapshot After, FanTableSnapshot? Table);
+internal sealed record CustomProfileRestoreResult(CustomProfileSnapshot After, FanTableSnapshot? Table, string? BackupPath);
+
+internal sealed record CustomProfileUndoResult(CustomProfileSnapshot After, FanTableSnapshot? Table, IReadOnlyList<string> Problems)
+{
+    public bool Complete => Problems.Count == 0;
+}
 
 internal sealed class CustomProfileGateException(CustomProfileGate gate) : InvalidOperationException(gate.Message)
 {
@@ -47,7 +52,7 @@ internal sealed class CustomProfileEditor
         "切换到该 Profile 后会立即应用它的功耗和风扇设置。";
 
     public const string RestoreWarning =
-        "会把当前 Profile 的功耗、显卡、超频和风扇设置（包括风扇曲线）全部恢复为出厂值，无法撤销。";
+        "会把当前配置的功耗、显卡、超频和风扇设置（包括风扇曲线）全部恢复为出厂值。恢复前会自动备份，之后可以点「撤销恢复」改回。";
 
     private const int VerifyAttempts = 5;
     private static readonly TimeSpan RestoreSettleTime = TimeSpan.FromSeconds(3);
@@ -60,19 +65,22 @@ internal sealed class CustomProfileEditor
     private readonly Action<int> activateProfile;
     private readonly Func<IDisposable> enterLock;
     private readonly Action<TimeSpan> delay;
+    private readonly CustomProfileBackupStore? backups;
 
     public CustomProfileEditor(
         Func<ICustomProfileChannel> openChannel,
         Func<ModeState?> readMainOption,
         Action<int> activateProfile,
         Func<IDisposable> enterLock,
-        Action<TimeSpan>? delay = null)
+        Action<TimeSpan>? delay = null,
+        CustomProfileBackupStore? backups = null)
     {
         this.openChannel = openChannel;
         this.readMainOption = readMainOption;
         this.activateProfile = activateProfile;
         this.enterLock = enterLock;
         this.delay = delay ?? Thread.Sleep;
+        this.backups = backups;
     }
 
     public static CustomProfileEditor CreateDefault() => new(
@@ -83,7 +91,11 @@ internal sealed class CustomProfileEditor
             "OPERATING_CUSTOM_MODE",
             CustomProfileRules.CustomOperatingMode,
             index)),
-        () => ControlOperationLock.Enter());
+        () => ControlOperationLock.Enter(),
+        backups: new CustomProfileBackupStore(CustomProfileBackupStore.DefaultDirectory));
+
+    /// <summary>The newest restore-defaults backup of a profile, if backups are enabled.</summary>
+    public CustomProfileBackup? LatestBackup(int targetIndex) => backups?.Latest(targetIndex);
 
     /// <summary>Read-only: GETSTATUS and report whether <paramref name="targetIndex"/> can be edited.</summary>
     public CustomProfileSnapshot Read(int targetIndex)
@@ -252,6 +264,15 @@ internal sealed class CustomProfileEditor
         using var channel = openChannel();
         var snapshot = RequireReady(channel, targetIndex, "restore");
         var table = RequestFanTable(channel, snapshot);
+
+        // Save the current values first; a restore cannot be undone without them, so no backup, no restore.
+        string? backupPath = null;
+        if (backups is not null)
+        {
+            backupPath = backups.Save(CustomProfileBackup.Capture(targetIndex, snapshot.Status, table, DateTime.Now));
+            DiagnosticLog.Write($"Custom profile {targetIndex + 1}: backup saved to {backupPath}");
+        }
+
         foreach (var payload in FanCurveRules.BuildRestorePayloads(table.Name))
         {
             channel.Publish(payload);
@@ -260,7 +281,132 @@ internal sealed class CustomProfileEditor
         DiagnosticLog.Write($"Custom profile {targetIndex + 1}: restored defaults ({table.Name})");
         delay(RestoreSettleTime);
         var after = ReadSnapshot(channel, targetIndex);
-        return new CustomProfileRestoreResult(after, after.Gate.IsReady ? RequestFanTable(channel, after) : null);
+        return new CustomProfileRestoreResult(after, after.Gate.IsReady ? RequestFanTable(channel, after) : null, backupPath);
+    }
+
+    /// <summary>
+    /// Write a backup's values back, field by field through <see cref="Apply"/> (so every write is
+    /// gated, clamped and verified), in an order that respects the switches: a gated value is only
+    /// written when its switch is on in the backup, GPU power only with overclocking off, offsets only
+    /// with it on, and PL1/PL2/PL4 in two passes so their ordering rule cannot block the target.
+    /// </summary>
+    public CustomProfileUndoResult ApplyBackup(int targetIndex, CustomProfileBackup backup)
+    {
+        if (backup.ProfileIndex != targetIndex)
+        {
+            throw new InvalidOperationException($"这份备份属于 Profile {backup.ProfileIndex + 1}，不是 Profile {targetIndex + 1}。");
+        }
+
+        var problems = new List<string>();
+        CustomProfileSnapshot? last = null;
+
+        void Set(CustomProfileField field)
+        {
+            if (backup.Value(field) is not { } value)
+            {
+                return;
+            }
+
+            try
+            {
+                var result = Apply(targetIndex, field, value);
+                last = result.After;
+                if (!result.Verified || result.Value.Value != value)
+                {
+                    problems.Add($"{CustomProfileFields.Get(field).Label}：期望 {value}，实际 {result.After.Value(field)?.ToString() ?? "无"}");
+                }
+            }
+            catch (CustomProfileGateException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                problems.Add($"{CustomProfileFields.Get(field).Label}：{ex.Message}");
+            }
+        }
+
+        bool On(CustomProfileField field) => backup.Value(field) == 1;
+
+        if (backup.Value(CustomProfileField.HwOcSwitch) is not null)
+        {
+            Set(CustomProfileField.HwOcSwitch);
+        }
+
+        if (On(CustomProfileField.HwOcSwitch))
+        {
+            Set(CustomProfileField.GpuCoreOffset);
+            Set(CustomProfileField.GpuMemoryOffset);
+        }
+        else
+        {
+            Set(CustomProfileField.GpuTgp);
+            Set(CustomProfileField.GpuDynamicBoostSwitch);
+            if (On(CustomProfileField.GpuDynamicBoostSwitch))
+            {
+                Set(CustomProfileField.GpuDynamicBoost);
+            }
+        }
+
+        Set(CustomProfileField.TccSwitch);
+        if (On(CustomProfileField.TccSwitch))
+        {
+            Set(CustomProfileField.Tcc);
+        }
+
+        // First pass may be clamped by the other limits' old values; the second pass settles them.
+        var powerProblems = problems.Count;
+        foreach (var pass in new[] { 1, 2 })
+        {
+            if (pass == 2)
+            {
+                problems.RemoveRange(powerProblems, problems.Count - powerProblems);
+            }
+
+            Set(CustomProfileField.Pl4);
+            Set(CustomProfileField.Pl2);
+            Set(CustomProfileField.Pl1);
+        }
+
+        Set(CustomProfileField.FanSwitchSpeedEnabled);
+        if (On(CustomProfileField.FanSwitchSpeedEnabled))
+        {
+            Set(CustomProfileField.FanSwitchSpeed);
+        }
+
+        FanTableSnapshot? table = null;
+        try
+        {
+            table = SetFanControlRespective(targetIndex, backup.FanControlRespective);
+            foreach (var (side, curve) in new[] { (FanCurveSide.Cpu, backup.CpuCurve), (FanCurveSide.Gpu, backup.GpuCurve) })
+            {
+                if (curve.Length == 0 || (side == FanCurveSide.Gpu && !backup.FanControlRespective))
+                {
+                    continue;
+                }
+
+                var result = ApplyFanCurve(targetIndex, side, curve);
+                table = result.Table;
+                if (!result.Verified)
+                {
+                    problems.Add($"{(side == FanCurveSide.Cpu ? "CPU" : "GPU")} 风扇曲线复读不一致");
+                }
+            }
+        }
+        catch (CustomProfileGateException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            problems.Add($"风扇曲线：{ex.Message}");
+        }
+
+        DiagnosticLog.Write(
+            $"Custom profile {targetIndex + 1}: backup from {backup.CreatedAt:s} re-applied" +
+            (problems.Count == 0 ? "" : $" with problems: {string.Join("; ", problems)}"));
+        last = Read(targetIndex);
+        return new CustomProfileUndoResult(last, table, problems);
     }
 
     private CustomProfileSnapshot RequireReady(ICustomProfileChannel channel, int targetIndex, string operation)
