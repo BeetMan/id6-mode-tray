@@ -273,7 +273,7 @@ internal static class CustomProfileRules
         {
             return new CustomProfileGate(
                 CustomProfileGateStatus.Unknown,
-                "无法确认当前自定义 Profile，请稍后重试。");
+                "无法确认当前自定义配置，请稍后重试。");
         }
 
         if (statusMode is null &&

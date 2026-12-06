@@ -806,7 +806,8 @@ internal static class CustomProfileTests
                 // Power tab: PL1, PL2, PL4, TCC (locked until its switch is on), TGP, Dynamic Boost.
                 AssertEqual(dark ? 0 : 6, sliders.Count);
                 AssertEqual(dark ? 0 : 5, sliders.Count(slider => slider.IsEnabled));
-                AssertEqual(dark ? 0 : 2, FindAll<System.Windows.Controls.CheckBox>(window).Count(box => box.IsEnabled));
+                // Temperature limit, Dynamic Boost and the GPU overclock switch.
+                AssertEqual(dark ? 0 : 3, FindAll<System.Windows.Controls.CheckBox>(window).Count(box => box.IsEnabled));
                 if (!string.IsNullOrEmpty(directory))
                 {
                     Directory.CreateDirectory(directory);
@@ -816,15 +817,8 @@ internal static class CustomProfileTests
                 if (!dark)
                 {
                     var tabs = (System.Windows.Controls.TabControl)window.FindName("Tabs");
+                    AssertEqual(2, tabs.Items.Count);
                     tabs.SelectedIndex = 1;
-                    window.UpdateLayout();
-                    AssertEqual(2, FindAll<System.Windows.Controls.Slider>(window).Count);
-                    if (!string.IsNullOrEmpty(directory))
-                    {
-                        SaveWindow(window, Path.Combine(directory, "editor-light-overclock.png"));
-                    }
-
-                    tabs.SelectedIndex = 2;
                     window.UpdateLayout();
                     // Fan sensitivity plus 10 points each for the CPU and GPU curves.
                     AssertEqual(21, FindAll<System.Windows.Controls.Slider>(window).Count);

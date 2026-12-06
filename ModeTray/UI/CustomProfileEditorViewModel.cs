@@ -354,7 +354,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         selectedProfile = Profiles.FirstOrDefault(profile => profile.Index == initialIndex) ?? Profiles.FirstOrDefault();
         if (selectedProfile is null)
         {
-            statusMessage = "没有找到已启用的自定义 Profile。";
+            statusMessage = "没有找到已启用的自定义配置。";
             statusIsWarning = true;
         }
     }
@@ -501,7 +501,11 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
 
     public bool ShowOverclock => IsEditable && HwOcSwitch.IsVisible;
 
-    public bool ShowOverclockUnsupported => IsEditable && !HwOcSwitch.IsVisible;
+    public bool ShowOverclockOffsets => ShowOverclock && HwOcSwitch.IsOn;
+
+    public bool ShowGpuPowerSection => ShowGpu || ShowGpuPowerLocked;
+
+    public bool ShowGpuColumn => ShowGpuPowerSection || ShowOverclock;
 
     public bool ShowFan => IsEditable && FanSwitch.IsVisible;
 
@@ -761,7 +765,9 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         Raise(nameof(ShowGpu));
         Raise(nameof(ShowGpuPowerLocked));
         Raise(nameof(ShowOverclock));
-        Raise(nameof(ShowOverclockUnsupported));
+        Raise(nameof(ShowOverclockOffsets));
+        Raise(nameof(ShowGpuPowerSection));
+        Raise(nameof(ShowGpuColumn));
         Raise(nameof(ShowFan));
         Raise(nameof(ShowFanCurves));
         Raise(nameof(ShowTabs));

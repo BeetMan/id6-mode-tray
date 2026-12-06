@@ -17,6 +17,11 @@ internal sealed class AppSettings
 
     public double PopupScale { get; set; } = DefaultPopupScale;
 
+    /// <summary>Last position of the custom-profile editor window (DIP), or null before first use.</summary>
+    public double? EditorLeft { get; set; }
+
+    public double? EditorTop { get; set; }
+
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "ID6ModeTray",

@@ -115,7 +115,7 @@ internal sealed class ModeItemViewModel : ObservableObject
             return (mode.Label[(separator + 3)..], slot);
         }
 
-        return (mode.Label, mode.Label == slot ? "自定义 Profile" : slot);
+        return (mode.Label, mode.Label == slot ? "自定义配置" : slot);
     }
 }
 
