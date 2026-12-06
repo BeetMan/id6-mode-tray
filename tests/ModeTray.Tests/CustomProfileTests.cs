@@ -43,6 +43,9 @@ internal static class CustomProfileTests
         ("Custom profile v2: editor restore sends both resets in order", EditorRestoreSendsBothResets),
         ("Custom editor UI v2: overclock switch asks before enabling", EditorUiOverclockAsks),
         ("Custom editor UI v2: fan curve drag pushes neighbours and commits", EditorUiFanCurveCommit),
+        ("Profile names survive a locked Control Center settings file", ProfileNamesSurviveLockedSettings),
+        ("Custom profile v2: restore saves a backup and undo writes it back", RestoreBackupAndUndo),
+        ("Custom editor UI v2: undo restore button after restoring", EditorUiUndoRestore),
         ("Custom editor UI: window renders bound controls", EditorUiWindowRenders)
     ];
 
@@ -766,6 +769,109 @@ internal static class CustomProfileTests
         AssertTrue(vm.CpuCurve.Title.Contains("共用"), vm.CpuCurve.Title);
     }
 
+    private static void ProfileNamesSurviveLockedSettings()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "test-data", "id6-names-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var settings = Path.Combine(directory.FullName, "settings.dat");
+            var cache = Path.Combine(directory.FullName, "profile-names.json");
+            File.WriteAllText(
+                settings,
+                "[{\"Mode\": \"Custom\", \"Index\": \"0\", \"AliasName\": \"静音均衡\"}, {\"Mode\": \"Custom\", \"Index\": \"4\", \"AliasName\": \"你好\"}]",
+                Encoding.Unicode);
+            AssertEqual("你好", ControlCenterProfileNames.Load(settings, cache)[4]);
+            AssertTrue(File.Exists(cache), "Aliases are persisted.");
+
+            // Tray restart while Control Center holds settings.dat exclusively.
+            ControlCenterProfileNames.ResetMemoryCache();
+            using (new FileStream(settings, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var names = ControlCenterProfileNames.Load(settings, cache);
+                AssertEqual("静音均衡", names[0]);
+                AssertEqual("你好", names[4]);
+            }
+        }
+        finally
+        {
+            ControlCenterProfileNames.ResetMemoryCache();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static void RestoreBackupAndUndo()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "test-data", "id6-backup-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var store = new CustomProfileBackupStore(directory.FullName);
+            var bridge = new FakeBridge(Status(v => v["FAN_FanSwitchSpeedEnabled"] = "1"));
+            bridge.OnPublish = (values, key, value) => values[key] = value;
+            var original = bridge.CpuDuties.ToArray();
+            var editor = bridge.CreateEditorWithBackups(store);
+
+            var restored = editor.Restore(2);
+            AssertTrue(restored.BackupPath is not null && File.Exists(restored.BackupPath), "Backup written before restore.");
+            AssertEqual<int?>(45, restored.After.Value(CustomProfileField.Pl1));
+
+            var backup = editor.LatestBackup(2)!;
+            AssertEqual<int?>(100, backup.Value(CustomProfileField.Pl1));
+            AssertEqual<int?>(290, backup.Value(CustomProfileField.Pl4));
+            AssertEqual(10, backup.CpuCurve.Length);
+            AssertTrue(backup.FanControlRespective, "Respective saved.");
+            AssertTrue(editor.LatestBackup(1) is null, "Backups are per profile.");
+
+            var undo = editor.ApplyBackup(2, backup);
+            AssertTrue(undo.Complete, "Undo complete: " + string.Join("; ", undo.Problems));
+            AssertEqual<int?>(100, undo.After.Value(CustomProfileField.Pl1));
+            AssertEqual<int?>(1, undo.After.Value(CustomProfileField.GpuDynamicBoostSwitch));
+            AssertTrue(bridge.Respective, "Respective restored.");
+            AssertEqual(string.Join(',', original), string.Join(',', bridge.CpuDuties));
+            AssertThrows<InvalidOperationException>(() => editor.ApplyBackup(1, backup));
+
+            // No backup store, no backup path; a failing store blocks the restore.
+            File.WriteAllText(Path.Combine(directory.FullName, "file.txt"), "");
+            var blockedBridge = new FakeBridge(Status());
+            AssertThrows<IOException>(() => blockedBridge.CreateEditorWithBackups(
+                new CustomProfileBackupStore(Path.Combine(directory.FullName, "file.txt", "x"))).Restore(2));
+            AssertEqual(0, blockedBridge.Published.Count);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static void EditorUiUndoRestore()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "test-data", "id6-backup-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var bridge = new FakeBridge(Status());
+            bridge.OnPublish = (values, key, value) => values[key] = value;
+            var asked = new List<string>();
+            var vm = EditorViewModel(bridge.CreateEditorWithBackups(new CustomProfileBackupStore(directory.FullName)),
+                confirm: message => { asked.Add(message); return true; });
+            AssertFalse(vm.CanUndoRestore, "No backup yet.");
+
+            vm.RestoreCommand.Execute(null);
+            vm.Pending.GetAwaiter().GetResult();
+            AssertEqual<int?>(45, vm.Pl1.Confirmed);
+            AssertTrue(vm.CanUndoRestore, "Undo offered after restore.");
+            AssertTrue(vm.StatusMessage.Contains("撤销恢复"), vm.StatusMessage);
+
+            vm.UndoRestoreCommand.Execute(null);
+            vm.Pending.GetAwaiter().GetResult();
+            AssertEqual<int?>(100, vm.Pl1.Confirmed);
+            AssertTrue(asked.Last().Contains("恢复默认前"), asked.Last());
+            AssertTrue(vm.StatusMessage.Contains("复读一致"), vm.StatusMessage);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static void EditorUiMismatchIsWarning()
     {
         var bridge = new FakeBridge(Status()); // the fake service ignores writes
@@ -988,6 +1094,14 @@ internal static class CustomProfileTests
             () => { LocksTaken++; return new NoopLease(); },
             _ => { });
 
+        public CustomProfileEditor CreateEditorWithBackups(CustomProfileBackupStore store) => new(
+            () => this,
+            () => MainOption,
+            _ => throw new InvalidOperationException("Tests never switch profiles."),
+            () => { LocksTaken++; return new NoopLease(); },
+            _ => { },
+            store);
+
         public CustomProfileEditor CreateEditor() => new(
             () => this,
             () => MainOption,
@@ -1038,6 +1152,12 @@ internal static class CustomProfileTests
                     break;
                 case "RESTORE_OPERATING_MODE_DETAIL":
                     values["CPU_PL1"] = "45";
+                    values["GPU_DynamicBoostSwitch"] = "0";
+                    break;
+                case "RESTORE_FAN_SPEED_CURVE_SETTING":
+                    CpuDuties = [0, 30, 35, 40, 50, 55, 60, 70, 80, 90, 100, 100, 100, 100, 100, 100];
+                    GpuDuties = [0, 30, 35, 40, 50, 55, 60, 70, 80, 90, 100, 100, 100, 100, 100, 100];
+                    Respective = false;
                     break;
             }
         }

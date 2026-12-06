@@ -1,6 +1,9 @@
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'artifacts\ID6ModeTray'
+    [string]$OutputDirectory = 'artifacts\ID6ModeTray',
+    # Inno Setup compiler; found automatically in the usual install locations when omitted.
+    [string]$Iscc,
+    [switch]$SkipInstaller
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -60,6 +63,33 @@ try {
     Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zipPath -CompressionLevel Optimal
     $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
     "$zipHash *ID6ModeTray.zip" | Set-Content -LiteralPath "$zipPath.sha256" -Encoding UTF8
+
+    if (-not $SkipInstaller) {
+        $version = ([xml](Get-Content -LiteralPath 'ModeTray\ModeTray.csproj' -Raw)).Project.PropertyGroup.Version |
+            Where-Object { $_ } | Select-Object -First 1
+        if (-not $version) { throw 'No <Version> in ModeTray.csproj.' }
+        if (-not $Iscc) {
+            $Iscc = @(
+                $env:ISCC,
+                (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+                (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+                (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        }
+        if (-not $Iscc) { throw 'Inno Setup 6 (ISCC.exe) not found. Install it, pass -Iscc, or use -SkipInstaller.' }
+
+        Get-ChildItem -LiteralPath (Join-Path $root 'artifacts') -Filter 'ID6ModeTray-*-setup.exe*' |
+            Remove-Item -Force
+        & $Iscc /Qp "/DAppVersion=$version" "/DSourceDir=$output" "/DOutputDir=$artifactsBase" `
+            "/DAssetsDir=$(Join-Path $root 'ModeTray\assets')" (Join-Path $root 'ModeTray\installer\ID6ModeTray.iss')
+        if ($LASTEXITCODE -ne 0) { throw "Installer build failed: $LASTEXITCODE" }
+        $setupName = "ID6ModeTray-$version-setup.exe"
+        $setupPath = Join-Path $artifactsBase $setupName
+        $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash
+        "$setupHash *$setupName" | Set-Content -LiteralPath "$setupPath.sha256" -Encoding UTF8
+        Write-Output "Installer: $setupPath"
+        Write-Output "Installer SHA256: $setupHash"
+    }
 
     Write-Output "Published: $output"
     Write-Output "Archive: $zipPath"

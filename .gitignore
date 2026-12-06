@@ -34,6 +34,8 @@
 !ModeTray/Platform/*.cs
 !ModeTray/scripts/build-and-test.ps1
 !ModeTray/scripts/publish-release.ps1
+!ModeTray/installer/
+!ModeTray/installer/*.iss
 !tests/
 !tests/ModeTray.Tests/
 !tests/ModeTray.Tests/ModeTray.Tests.csproj

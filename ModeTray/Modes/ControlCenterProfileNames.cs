@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace ID6ModeTray;
@@ -16,14 +17,24 @@ internal static class ControlCenterProfileNames
         "Settings",
         "settings.dat");
 
-    public static IReadOnlyDictionary<int, string> Load() => Load(SettingsPath);
+    /// <summary>
+    /// Last aliases read successfully. Control Center holds settings.dat open exclusively while it
+    /// runs, so after a tray restart this file is the only way to show the names it set.
+    /// </summary>
+    internal static string CachePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "ID6ModeTray",
+        "profile-names.json");
 
-    internal static IReadOnlyDictionary<int, string> Load(string path)
+    public static IReadOnlyDictionary<int, string> Load() => Load(SettingsPath, CachePath);
+
+    /// <param name="cachePath">Where to persist the aliases; null keeps the cache in memory only (tests).</param>
+    internal static IReadOnlyDictionary<int, string> Load(string path, string? cachePath = null)
     {
         var aliases = new Dictionary<int, string>();
         IReadOnlyDictionary<int, string> Succeed()
         {
-            cachedAliases = aliases;
+            Remember(aliases, cachePath);
             return aliases;
         }
 
@@ -78,10 +89,15 @@ internal static class ControlCenterProfileNames
 
             DiagnosticLog.Write(
                 $"Loaded {aliases.Count} custom profile aliases from Control Center settings.");
-            cachedAliases = aliases;
+            Remember(aliases, cachePath);
         }
         catch (Exception ex)
         {
+            if (cachedAliases.Count == 0 && cachePath is not null)
+            {
+                cachedAliases = ReadCache(cachePath);
+            }
+
             DiagnosticLog.Write(
                 $"Control Center profile alias discovery failed; using {cachedAliases.Count} cached aliases: {ex.Message}");
             return cachedAliases;
@@ -89,4 +105,44 @@ internal static class ControlCenterProfileNames
 
         return aliases;
     }
+
+    private static void Remember(Dictionary<int, string> aliases, string? cachePath)
+    {
+        var changed = !aliases.OrderBy(pair => pair.Key).SequenceEqual(cachedAliases.OrderBy(pair => pair.Key));
+        cachedAliases = aliases;
+        if (cachePath is null || (!changed && File.Exists(cachePath)))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+            var temporary = cachePath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(aliases));
+            File.Move(temporary, cachePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Write($"Profile alias cache save failed: {ex.Message}");
+        }
+    }
+
+    internal static IReadOnlyDictionary<int, string> ReadCache(string cachePath)
+    {
+        try
+        {
+            return File.Exists(cachePath)
+                ? JsonSerializer.Deserialize<Dictionary<int, string>>(File.ReadAllText(cachePath)) ?? []
+                : new Dictionary<int, string>();
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Write($"Profile alias cache unreadable: {ex.Message}");
+            return new Dictionary<int, string>();
+        }
+    }
+
+    /// <summary>Test hook: forget the in-memory cache, as after a tray restart.</summary>
+    internal static void ResetMemoryCache() => cachedAliases = new Dictionary<int, string>();
 }

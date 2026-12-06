@@ -96,11 +96,15 @@ static void ProfileDiscoveryIsolatesMalformedFiles()
             new[] { (0, first), (1, malformed), (2, inactive), (3, fourth) },
             new Dictionary<int, string> { [0] = "One", [3] = "Four" });
 
-        AssertEqual(2, modes.Count);
+        // The malformed file is skipped; the factory-state (Activated=false) slot is still listed,
+        // because Control Center lists every custom slot and restore defaults resets Activated.
+        AssertEqual(3, modes.Count);
         AssertEqual(0, modes[0].ProfileIndex);
         AssertEqual("Profile 1 - One", modes[0].Label);
-        AssertEqual(3, modes[1].ProfileIndex);
-        AssertEqual("Profile 4 - Four", modes[1].Label);
+        AssertEqual(2, modes[1].ProfileIndex);
+        AssertEqual("Profile 3", modes[1].Label);
+        AssertEqual(3, modes[2].ProfileIndex);
+        AssertEqual("Profile 4 - Four", modes[2].Label);
     }
     finally
     {

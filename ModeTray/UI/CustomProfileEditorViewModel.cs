@@ -304,6 +304,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
     private CustomProfileOption? selectedProfile;
     private CustomProfileSnapshot? snapshot;
     private FanTableSnapshot? fanTable;
+    private CustomProfileBackup? latestBackup;
     private bool isBusy;
     private bool dark;
     private string statusMessage = "正在读取…";
@@ -347,6 +348,7 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         RefreshCommand = new RelayCommand(_ => Track(LoadAsync()), _ => !IsBusy && SelectedProfile is not null);
         ActivateCommand = new RelayCommand(_ => Track(ActivateAsync()), _ => CanActivate);
         RestoreCommand = new RelayCommand(_ => Track(RestoreAsync()), _ => IsEditable && !IsBusy && fanTable is not null);
+        UndoRestoreCommand = new RelayCommand(_ => Track(UndoRestoreAsync()), _ => IsEditable && !IsBusy && latestBackup is not null);
         ToggleRespectiveCommand = new RelayCommand(
             _ => Track(SetRespectiveAsync(!FanRespective)),
             _ => IsEditable && !IsBusy && fanTable is not null);
@@ -398,6 +400,14 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
     public RelayCommand RestoreCommand { get; }
 
     public RelayCommand ToggleRespectiveCommand { get; }
+
+    public RelayCommand UndoRestoreCommand { get; }
+
+    public bool CanUndoRestore => IsEditable && latestBackup is not null;
+
+    public string UndoRestoreToolTip => latestBackup is null
+        ? ""
+        : $"改回 {latestBackup.CreatedAt:M月d日 HH:mm} 恢复默认前的设置";
 
     /// <summary>The last started operation, for tests and for the window to await on close.</summary>
     public Task Pending => pending;
@@ -577,8 +587,44 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         return RunAsync("正在恢复默认设置…", () => editor.Restore(profile.Index), result =>
         {
             ApplySnapshot(result.After, result.Table);
-            StatusMessage = result.After.Gate.IsReady ? $"{profile.Label} 已恢复默认设置。" : result.After.Gate.Message;
+            StatusMessage = result.After.Gate.IsReady
+                ? $"{profile.Label} 已恢复默认设置。原设置已备份，可以点「撤销恢复」改回。"
+                : result.After.Gate.Message;
             StatusIsWarning = !result.After.Gate.IsReady;
+        });
+    }
+
+    public Task UndoRestoreAsync()
+    {
+        if (!IsEditable || IsBusy || SelectedProfile is not { } profile || latestBackup is not { } backup)
+        {
+            return Task.CompletedTask;
+        }
+
+        var message = $"会把 {profile.Label} 改回 {backup.CreatedAt:M月d日 HH:mm} 恢复默认前的设置，逐项写入并复读确认。";
+        if (backup.Value(CustomProfileField.HwOcSwitch) == 1)
+        {
+            message += "\n\n备份里显卡超频是打开的，撤销时会重新打开超频并应用当时的频率偏移。";
+        }
+
+        if (!confirm(new ConfirmRequest("撤销恢复默认？", message, "撤销恢复")))
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync("正在改回恢复前的设置…", () => editor.ApplyBackup(profile.Index, backup), result =>
+        {
+            ApplySnapshot(result.After, result.Table);
+            if (result.Complete)
+            {
+                StatusMessage = $"{profile.Label} 已改回 {backup.CreatedAt:M月d日 HH:mm} 的设置，复读一致。";
+                StatusIsWarning = false;
+            }
+            else
+            {
+                StatusMessage = "已改回大部分设置，但有些项目没有成功：" + string.Join("；", result.Problems);
+                StatusIsWarning = true;
+            }
         });
     }
 
@@ -736,7 +782,21 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
     {
         snapshot = value;
         fanTable = value.Gate.IsReady ? table : null;
+        latestBackup = LoadBackup(value.TargetIndex);
         UpdateFields();
+    }
+
+    private CustomProfileBackup? LoadBackup(int index)
+    {
+        try
+        {
+            return editor.LatestBackup(index);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Write($"Custom profile backup lookup failed: {ex.Message}");
+            return null;
+        }
     }
 
     private void UpdateFields()
@@ -786,6 +846,9 @@ internal sealed class CustomProfileEditorViewModel : ObservableObject
         ActivateCommand.NotifyCanExecuteChanged();
         RestoreCommand.NotifyCanExecuteChanged();
         ToggleRespectiveCommand.NotifyCanExecuteChanged();
+        UndoRestoreCommand.NotifyCanExecuteChanged();
+        Raise(nameof(CanUndoRestore));
+        Raise(nameof(UndoRestoreToolTip));
     }
 
     private void Track(Task task) => pending = task;

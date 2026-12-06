@@ -52,11 +52,10 @@ internal sealed record ModeDefinition(
             {
                 try
                 {
+                    // Every custom slot is listed, like Control Center does. "Activated" only marks a
+                    // profile the user has changed from factory values; restoring defaults resets it
+                    // to false, so filtering on it would hide usable profiles.
                     var json = JsonNode.Parse(File.ReadAllText(profile.Path));
-                    if (json?["Activated"]?.GetValue<bool>() != true)
-                    {
-                        continue;
-                    }
 
                     customOverrides.TryGetValue(profile.Index, out var profileOverride);
                     var customizeName = json?["CustomizeName"]?.GetValue<string>()?.Trim();

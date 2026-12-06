@@ -51,6 +51,15 @@ https://www.machenike.com/driver/download/?id=344
 
 已在机械师曙光 16S Ultra 7 255HX + RTX 5070 Ti 上测试通过，其他配置暂未通过验证。
 
+## 安装
+
+从 [Releases](https://github.com/BeetMan/id6-mode-tray/releases) 下载，二选一：
+
+- **安装包（推荐）**：`ID6ModeTray-<版本>-setup.exe`。按用户安装，不需要管理员权限，装到 `%LOCALAPPDATA%\Programs\ID6 Mode Tray`；会添加开始菜单快捷方式和卸载项，可选开机自启动和桌面快捷方式。升级时直接运行新版安装包，会先关闭正在运行的托盘再覆盖，安装选项会被记住。没有检测到 .NET 10 桌面运行时时会提示并可打开下载页。卸载时会移除开机自启动项，`%LOCALAPPDATA%\ID6ModeTray` 下的设置会保留。
+- **免安装版**：`ID6ModeTray.zip`，解压到任意目录后运行 `ID6ModeTray.exe`。
+
+两种格式都附带 `.sha256` 校验文件。程序未签名，首次运行可能出现 SmartScreen「未知发布者」提示。
+
 ## 使用方式
 
 运行 `ID6ModeTray.exe` 后，系统托盘会出现 ID6 Mode Tray 图标。点击图标即可打开面板：
@@ -60,9 +69,9 @@ https://www.machenike.com/driver/download/?id=344
 - 下半部分是自定义配置
 - 底部按钮可刷新状态、打开智控中心、打开设置（⚙）或退出
 
-设置保存在 `%LOCALAPPDATA%\ID6ModeTray\settings.json`，不在程序目录里，更新程序不会丢失。
+设置保存在 `%LOCALAPPDATA%\ID6ModeTray\settings.json`，不在程序目录里，更新程序不会丢失。智控中心运行时会独占它的设置文件，读不到配置名字，所以托盘会把上次读到的名字缓存在同一目录的 `profile-names.json` 里。
 
-自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，只显示 `Activated=true` 的槽位。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。打开面板或点击“刷新”时会检测 Profile 与别名变化；单个损坏的 Profile 文件不会影响其他条目。
+自定义 Profile 会从智控中心配置目录中的 `Mode4_Profile*.json` 自动发现，和智控中心一样显示全部槽位（`Activated` 只表示该配置改过出厂值，恢复默认后会变回 `false`，不再用来过滤）。如果 `profiles.json` 中存在相同 `profileIndex` 的条目，其 `label` 可作为显示名称兜底或覆盖。打开面板或点击“刷新”时会检测 Profile 与别名变化；单个损坏的 Profile 文件不会影响其他条目。
 
 ## 命令行
 
@@ -113,7 +122,7 @@ ID6ModeTray.exe --list --json
 - **性能**：PL1、PL2、PL4（保证 PL1 ≤ PL2 ≤ PL4）、CPU 温度墙、显卡功耗 (TGP)、Dynamic Boost，以及显卡超频。打开超频前会弹窗确认，打开后才出现核心、显存频率偏移；超过智控中心的提示阈值时显示警告。超频打开时 TGP 和 Dynamic Boost 由智控中心接管。
 - **风扇**：风扇灵敏度、CPU/GPU 分开控制，以及两条风扇曲线（每条 10 个点）。曲线不会下降；更高温度的档位保持原值，不会像智控中心那样被压低。
 
-松开滑块或切换开关后立即写入，写入后会复读确认，不一致时会提示。只有当前生效的 Profile 才能编辑；选择其他 Profile 时需要先点「切换到此 Profile」，切换会立即应用该 Profile 的设置。「恢复默认」会把当前 Profile 的参数和风扇曲线恢复为出厂值，操作前会确认。修改只通过 MQTT 发送给智控中心服务，由服务自己保存，程序不会写入智控中心的文件。电压和重命名不在编辑范围内（Profile 名字保存在智控中心自己的设置文件里）。
+松开滑块或切换开关后立即写入，写入后会复读确认，不一致时会提示。只有当前生效的 Profile 才能编辑；选择其他 Profile 时需要先点「切换到此 Profile」，切换会立即应用该 Profile 的设置。「恢复默认」会把当前配置的参数和风扇曲线恢复为出厂值，操作前会确认；恢复前会把当前值备份到 `%LOCALAPPDATA%\ID6ModeTray\backups`（每个配置保留最近 10 份），之后可以点「撤销恢复」逐项写回。修改只通过 MQTT 发送给智控中心服务，由服务自己保存，程序不会写入智控中心的文件。电压和重命名不在编辑范围内（Profile 名字保存在智控中心自己的设置文件里）。
 
 ### 命令行
 
@@ -179,13 +188,13 @@ ModeTray\scripts\build-and-test.ps1
 
 ### 干净发布包
 
-以下命令会先执行全部测试，再生成框架依赖发布包：
+以下命令会先执行全部测试，再生成框架依赖发布包和安装包（需要 [Inno Setup 6](https://jrsoftware.org/isinfo.php)，会在常见安装位置自动查找 `ISCC.exe`，也可以用 `-Iscc` 指定；加 `-SkipInstaller` 只生成 zip）：
 
 ```powershell
 ModeTray\scripts\publish-release.ps1
 ```
 
-输出位于 `artifacts\ID6ModeTray`，并生成 `artifacts\ID6ModeTray.zip`、`release-manifest.json` 和 SHA-256 校验清单。脚本只清理 `artifacts` 下的同名发布产物，不会覆盖或重启当前运行目录中的 Tray。
+输出位于 `artifacts\ID6ModeTray`，并生成 `artifacts\ID6ModeTray.zip`、`artifacts\ID6ModeTray-<版本>-setup.exe`（版本取自 `ModeTray.csproj`）、`release-manifest.json` 和 SHA-256 校验文件。安装包脚本在 `ModeTray\installer\ID6ModeTray.iss`。脚本只清理 `artifacts` 下的同名发布产物，不会覆盖或重启当前运行目录中的 Tray。
 
 ### MQTT 依赖
 
@@ -226,7 +235,7 @@ ID6ModeTray.log
 - 依赖智控中心和 `GCUBridge` 服务；如果服务未运行，切换会失败
 - 当前 MQTT 地址、topic、client id、用户名和密码来自本机观察结果，可能随智控中心版本变化
 - GPU OC 开关目前固定为 `+150 MHz` 和 `0 MHz`
-- 目前没有安装器，也没有自动部署运行时
+- 安装包不会自动安装 .NET 运行时，只会检测并提示下载
 
 ## 发布和风险边界
 
