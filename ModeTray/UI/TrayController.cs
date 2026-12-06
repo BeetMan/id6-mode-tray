@@ -186,9 +186,28 @@ internal sealed class TrayController : IDisposable
             modeCatalog.Modes,
             active,
             theme.AppsDark,
-            message => window is not null && CustomProfileEditorWindow.ConfirmSwitch(window, message),
+            request => window is not null && ConfirmDialog.Ask(window, request, theme.AppsDark),
             RefreshState);
-        window = new CustomProfileEditorWindow(editorModel);
+        // Off-screen until laid out, then placed: the last position if there is one, otherwise
+        // bottom-right of the current screen near the tray (like the settings window).
+        window = new CustomProfileEditorWindow(editorModel) { Left = -32000, Top = -32000 };
+        var placed = false;
+        window.SizeChanged += (_, _) =>
+        {
+            if (placed && window.WindowState == WindowState.Normal)
+            {
+                WindowPlacement.EnsureVisible(window);
+            }
+        };
+        window.Closing += (_, _) =>
+        {
+            var bounds = window.WindowState == WindowState.Normal
+                ? new Rect(window.Left, window.Top, window.ActualWidth, window.ActualHeight)
+                : window.RestoreBounds;
+            settings.EditorLeft = bounds.Left;
+            settings.EditorTop = bounds.Top;
+            settings.Save();
+        };
         window.Closed += (_, _) =>
         {
             editorWindow = null;
@@ -199,6 +218,20 @@ internal sealed class TrayController : IDisposable
         editorViewModel = editorModel;
         DiagnosticLog.Write("Custom profile editor opened.");
         window.Show();
+        window.UpdateLayout();
+        if (settings.EditorLeft is { } left && settings.EditorTop is { } top &&
+            double.IsFinite(left) && double.IsFinite(top))
+        {
+            window.Left = left;
+            window.Top = top;
+            WindowPlacement.EnsureVisible(window);
+        }
+        else
+        {
+            WindowPlacement.PlaceAvoiding(window, null);
+        }
+
+        placed = true;
         window.Activate();
     }
 

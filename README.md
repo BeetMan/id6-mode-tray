@@ -57,7 +57,7 @@ https://www.machenike.com/driver/download/?id=344
 
 - 上半部分是标准模式，当前模式带彩色描边和对勾
 - 中间是 GPU OC 和强冷开关
-- 下半部分是自定义 Profile
+- 下半部分是自定义配置
 - 底部按钮可刷新状态、打开智控中心、打开设置（⚙）或退出
 
 设置保存在 `%LOCALAPPDATA%\ID6ModeTray\settings.json`，不在程序目录里，更新程序不会丢失。
@@ -106,9 +106,14 @@ ID6ModeTray.exe --list --json
 
 程序是 WinExe。脚本需要等待查询完成或读取退出码时，请使用输出重定向、管道捕获或显式等待（例如 `Start-Process -Wait -PassThru`），不要仅依赖控制台提示符的返回时间。
 
-## 自定义 Profile 参数编辑（实验性）
+## 编辑自定义配置（实验性）
 
-在面板的「自定义 Profile」标题旁点击「编辑参数」，可以调整自定义 Profile 的 PL1、PL2、显卡功耗 (TGP)、Dynamic Boost 和风扇灵敏度。松开滑块或切换开关后立即写入，写入后会复读确认，不一致时会提示。只有当前生效的 Profile 才能编辑；选择其他 Profile 时需要先点「切换到此 Profile」，切换会立即应用该 Profile 的设置。修改只通过 MQTT 发送给智控中心服务，由服务自己保存，程序不会写入智控中心的文件。PL4、温度墙、超频、电压、风扇曲线、重命名和恢复默认不在编辑范围内。
+在面板的「自定义配置」标题旁点击「编辑配置文件」，可以调整自定义配置的参数，窗口分两页：
+
+- **性能**：PL1、PL2、PL4（保证 PL1 ≤ PL2 ≤ PL4）、CPU 温度墙、显卡功耗 (TGP)、Dynamic Boost，以及显卡超频。打开超频前会弹窗确认，打开后才出现核心、显存频率偏移；超过智控中心的提示阈值时显示警告。超频打开时 TGP 和 Dynamic Boost 由智控中心接管。
+- **风扇**：风扇灵敏度、CPU/GPU 分开控制，以及两条风扇曲线（每条 10 个点）。曲线不会下降；更高温度的档位保持原值，不会像智控中心那样被压低。
+
+松开滑块或切换开关后立即写入，写入后会复读确认，不一致时会提示。只有当前生效的 Profile 才能编辑；选择其他 Profile 时需要先点「切换到此 Profile」，切换会立即应用该 Profile 的设置。「恢复默认」会把当前 Profile 的参数和风扇曲线恢复为出厂值，操作前会确认。修改只通过 MQTT 发送给智控中心服务，由服务自己保存，程序不会写入智控中心的文件。电压和重命名不在编辑范围内（Profile 名字保存在智控中心自己的设置文件里）。
 
 ### 命令行
 
@@ -118,7 +123,7 @@ ID6ModeTray.exe --custom-set 3 pl1 105
 ID6ModeTray.exe --custom-set 3 fan-switch on
 ```
 
-`--custom-status N` 只读：向 GCUBridge 发送 `GETSTATUS`，显示 Profile N 能否编辑，以及各参数的当前值和服务给出的范围。`--custom-set N <字段> <值>` 只修改当前生效的自定义 Profile N 的一个参数，字段可以是 `pl1`、`pl2`、`tgp`、`db-switch`、`db`、`fan-switch`、`fan-speed`（开关值用 `on`/`off`）。数值会被限制在服务返回的范围内，并保证 PL1 ≤ PL2。写入后程序会再读一次状态，有不一致就报告并返回 `1`。如果当前不是这个 Profile，命令会拒绝写入，需要先用 `--switch custom:N` 切换（切换会立即应用该 Profile）。修改只通过 MQTT 发送，与智控中心界面的做法相同，由服务自行保存；程序不会写入智控中心的文件。
+`--custom-status N` 只读：向 GCUBridge 发送 `GETSTATUS`，显示 Profile N 能否编辑，以及各参数的当前值和服务给出的范围。`--custom-set N <字段> <值>` 只修改当前生效的自定义 Profile N 的一个参数，字段可以是 `pl1`、`pl2`、`pl4`、`tcc-switch`、`tcc`、`tgp`、`db-switch`、`db`、`oc-switch`、`gpu-core`、`gpu-mem`、`fan-switch`、`fan-speed`（开关值用 `on`/`off`，`pl4` 和 `tcc` 用窗口里显示的值：瓦数和温度）。数值会被限制在服务返回的范围内，并保证 PL1 ≤ PL2 ≤ PL4。风扇曲线和恢复默认只能在窗口里操作。写入后程序会再读一次状态，有不一致就报告并返回 `1`。如果当前不是这个 Profile，命令会拒绝写入，需要先用 `--switch custom:N` 切换（切换会立即应用该 Profile）。修改只通过 MQTT 发送，与智控中心界面的做法相同，由服务自行保存；程序不会写入智控中心的文件。
 
 ## 配置文件
 

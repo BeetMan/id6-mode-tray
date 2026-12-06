@@ -115,13 +115,13 @@
             <DockPanel>
               <Button x:Name="EditCustomButton" DockPanel.Dock="Right" Margin="0,10,0,4" Padding="8,3"
                       VerticalAlignment="Bottom" Command="{Binding OpenCustomEditorCommand}"
-                      ToolTip="调整自定义 Profile 的功耗和风扇参数" AutomationProperties.Name="编辑自定义 Profile 参数">
+                      ToolTip="调整自定义配置的功耗、超频和风扇" AutomationProperties.Name="编辑配置文件">
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="&#xE70F;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                  <TextBlock Text="编辑参数" FontSize="12"/>
+                  <TextBlock Text="编辑配置文件" FontSize="12"/>
                 </StackPanel>
               </Button>
-              <TextBlock Text="自定义 Profile" Style="{StaticResource SectionHeader}"/>
+              <TextBlock Text="自定义配置" Style="{StaticResource SectionHeader}"/>
             </DockPanel>
             <ItemsControl ItemsSource="{Binding CustomModes}" Focusable="False">
               <ItemsControl.ItemTemplate>

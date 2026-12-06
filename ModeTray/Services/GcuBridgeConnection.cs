@@ -77,6 +77,8 @@ internal interface ICustomProfileChannel : IDisposable
 {
     FanStatusReading RequestStatus();
 
+    FanTableSnapshot RequestFanTable();
+
     void Publish(byte[] payload);
 }
 
@@ -89,6 +91,8 @@ internal sealed class GcuBridgeChannel : ICustomProfileChannel
     private readonly object gate = new();
     private long statusSequence;
     private string? latestStatus;
+    private long tableSequence;
+    private string? latestTable;
     private int? trayOperatingMode;
 
     public GcuBridgeChannel()
@@ -98,8 +102,8 @@ internal sealed class GcuBridgeChannel : ICustomProfileChannel
         {
             client.MqttMsgPublishReceived += OnMessage;
             client.Subscribe(
-                ["Fan/Status", "Tray/Status"],
-                [MqttMsgBase.QOS_LEVEL_AT_MOST_ONCE, MqttMsgBase.QOS_LEVEL_AT_MOST_ONCE]);
+                ["Fan/Status", "Tray/Status", "Fan/Table"],
+                [MqttMsgBase.QOS_LEVEL_AT_MOST_ONCE, MqttMsgBase.QOS_LEVEL_AT_MOST_ONCE, MqttMsgBase.QOS_LEVEL_AT_MOST_ONCE]);
         }
         catch
         {
@@ -133,6 +137,31 @@ internal sealed class GcuBridgeChannel : ICustomProfileChannel
         }
     }
 
+    public FanTableSnapshot RequestFanTable()
+    {
+        long sequenceBefore;
+        lock (gate)
+        {
+            sequenceBefore = tableSequence;
+        }
+
+        GcuBridgeConnection.PublishAndWait(client, FanCurveRules.GetTablePayload());
+        var deadline = DateTime.UtcNow + StatusTimeout;
+        lock (gate)
+        {
+            while (tableSequence == sequenceBefore)
+            {
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero || !Monitor.Wait(gate, remaining))
+                {
+                    throw new TimeoutException("GCUBridge 没有在 3 秒内返回 Fan/Table。");
+                }
+            }
+
+            return FanTableSnapshot.Parse(latestTable!);
+        }
+    }
+
     public void Publish(byte[] payload) => GcuBridgeConnection.PublishAndWait(client, payload);
 
     public void Dispose()
@@ -150,6 +179,12 @@ internal sealed class GcuBridgeChannel : ICustomProfileChannel
             {
                 latestStatus = text;
                 statusSequence++;
+                Monitor.PulseAll(gate);
+            }
+            else if (args.Topic == "Fan/Table")
+            {
+                latestTable = text;
+                tableSequence++;
                 Monitor.PulseAll(gate);
             }
             else if (args.Topic == "Tray/Status")

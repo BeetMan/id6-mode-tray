@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ID6ModeTray"
         x:ClassModifier="internal"
-        Title="自定义 Profile 参数" Width="760" SizeToContent="Height"
+        Title="编辑配置文件" Width="780" SizeToContent="Height"
         ResizeMode="CanMinimize" ShowInTaskbar="True" UseLayoutRounding="True"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
   <Window.Resources>
     <!-- Label/value, slider, then hint and range on one caption line. Writes on release, not while dragging. -->
@@ -30,6 +30,9 @@
           <TextBlock DockPanel.Dock="Right" Text="{Binding RangeText}" Style="{StaticResource Caption}" Margin="8,0,0,0"/>
           <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}"/>
         </DockPanel>
+        <TextBlock Text="{Binding WarningText}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                   Foreground="{Binding DataContext.WarningBrush, RelativeSource={RelativeSource AncestorType=Window}}"
+                   Visibility="{Binding HasWarning, Converter={StaticResource BoolToVisibility}}"/>
       </StackPanel>
     </DataTemplate>
 
@@ -46,6 +49,79 @@
       </DockPanel>
     </DataTemplate>
 
+    <!-- One fan curve: a vertical slider per temperature level. Written when a slider is released. -->
+    <DataTemplate x:Key="FanCurveCard" DataType="{x:Type local:FanCurveViewModel}">
+      <StackPanel>
+        <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeader}"/>
+        <Border Style="{StaticResource SettingRow}">
+          <ItemsControl ItemsSource="{Binding Points}" Focusable="False">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Rows="1"/>
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="{x:Type local:FanPointViewModel}">
+                <StackPanel Margin="1,0">
+                  <TextBlock Text="{Binding Display}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                  <Slider Orientation="Vertical" Height="130" HorizontalAlignment="Center" Margin="0,4"
+                          Minimum="0" Maximum="100" Value="{Binding Value, Mode=TwoWay}"
+                          TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                          SmallChange="1" LargeChange="5" IsEnabled="{Binding IsEnabled}"
+                          AutomationProperties.Name="{Binding AutomationName}"
+                          Thumb.DragCompleted="OnSliderDragCompleted"
+                          PreviewMouseLeftButtonUp="OnSliderMouseUp"
+                          KeyUp="OnSliderKeyUp"/>
+                  <TextBlock Text="{Binding Label}" Style="{StaticResource Caption}" FontSize="11" HorizontalAlignment="Center"/>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+      </StackPanel>
+    </DataTemplate>
+
+    <!-- The Fluent slider barely changes when disabled; dim locked sliders so it is obvious. -->
+    <Style TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
+      <Style.Triggers>
+        <Trigger Property="IsEnabled" Value="False">
+          <Setter Property="Opacity" Value="0.4"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- Windows 11 Settings-style tabs: plain text, accent underline under the selected one.
+         Replaces the Fluent card-style header, which clips when spaced out. -->
+    <Style TargetType="TabItem">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource CardFocusVisual}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Grid Margin="0,0,24,0" Background="Transparent">
+              <ContentPresenter x:Name="Header" ContentSource="Header" Margin="2,6,2,10" HorizontalAlignment="Center"
+                                TextElement.Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+              <Border x:Name="Indicator" Height="3" CornerRadius="1.5" VerticalAlignment="Bottom"
+                      HorizontalAlignment="Center" Width="20" Opacity="0"
+                      Background="{Binding DataContext.Accent, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Header" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+              </Trigger>
+              <!-- Style only the header: properties set on the TabItem are inherited by the whole tab page. -->
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Header" Property="TextElement.Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Setter TargetName="Header" Property="TextElement.FontWeight" Value="SemiBold"/>
+                <Setter TargetName="Indicator" Property="Opacity" Value="1"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="CardDivider" TargetType="Border">
       <Setter Property="Height" Value="1"/>
       <Setter Property="Margin" Value="0,10,0,10"/>
@@ -54,17 +130,25 @@
   </Window.Resources>
 
   <StackPanel Margin="20,16,20,16">
-    <!-- Title and profile picker on one row -->
+    <!-- Title, profile picker, refresh and restore on one row -->
     <DockPanel Margin="0,0,0,10">
+      <Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,5" VerticalAlignment="Center"
+              Command="{Binding RestoreCommand}" ToolTip="把当前配置恢复为出厂设置"
+              Visibility="{Binding IsEditable, Converter={StaticResource BoolToVisibility}}">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#xE777;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+          <TextBlock Text="恢复默认"/>
+        </StackPanel>
+      </Button>
       <Button DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,5" VerticalAlignment="Center"
               Command="{Binding RefreshCommand}" ToolTip="重新读取" AutomationProperties.Name="重新读取">
         <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}"/>
       </Button>
-      <ComboBox x:Name="ProfilePicker" DockPanel.Dock="Right" Width="260" VerticalAlignment="Center"
+      <ComboBox x:Name="ProfilePicker" DockPanel.Dock="Right" Width="240" VerticalAlignment="Center"
                 ItemsSource="{Binding Profiles}" DisplayMemberPath="Label"
                 SelectedItem="{Binding SelectedProfile, Mode=TwoWay}" IsEnabled="{Binding IsIdle}"
-                AutomationProperties.Name="要编辑的 Profile"/>
-      <TextBlock Text="自定义 Profile 参数" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,12,0"/>
+                AutomationProperties.Name="要编辑的配置"/>
+      <TextBlock Text="编辑配置文件" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,12,0"/>
     </DockPanel>
 
     <!-- Gate: is the picked profile the active one? -->
@@ -81,57 +165,137 @@
       </DockPanel>
     </Border>
 
-    <!-- Two columns: CPU + fan on the left, GPU on the right -->
-    <Grid>
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="12"/>
-        <ColumnDefinition Width="*"/>
-      </Grid.ColumnDefinitions>
+    <TabControl x:Name="Tabs" Margin="0,14,0,0" Background="Transparent" BorderThickness="0" MinHeight="540"
+                Visibility="{Binding ShowTabs, Converter={StaticResource BoolToVisibility}}">
+      <!-- Performance: CPU + temperature limit on the left, GPU power and overclocking on the right -->
+      <TabItem Header="性能">
+        <Grid Margin="0,10,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="12"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
 
-      <StackPanel Grid.Column="0">
-        <StackPanel Visibility="{Binding ShowCpu, Converter={StaticResource BoolToVisibility}}">
-          <TextBlock Text="CPU" Style="{StaticResource SectionHeader}"/>
-          <Border Style="{StaticResource SettingRow}">
-            <StackPanel>
-              <ContentControl Content="{Binding Pl1}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
-                              Visibility="{Binding Pl1.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
-              <Border Style="{StaticResource CardDivider}"/>
-              <ContentControl Content="{Binding Pl2}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
-                              Visibility="{Binding Pl2.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+          <StackPanel Grid.Column="0">
+            <StackPanel Visibility="{Binding ShowCpu, Converter={StaticResource BoolToVisibility}}">
+              <TextBlock Text="CPU" Style="{StaticResource SectionHeader}"/>
+              <Border Style="{StaticResource SettingRow}">
+                <StackPanel>
+                  <ContentControl Content="{Binding Pl1}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
+                                  Visibility="{Binding Pl1.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+                  <Border Style="{StaticResource CardDivider}"/>
+                  <ContentControl Content="{Binding Pl2}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
+                                  Visibility="{Binding Pl2.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+                  <StackPanel Visibility="{Binding Pl4.IsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <Border Style="{StaticResource CardDivider}"/>
+                    <ContentControl Content="{Binding Pl4}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
             </StackPanel>
-          </Border>
-        </StackPanel>
 
-        <StackPanel Visibility="{Binding ShowFan, Converter={StaticResource BoolToVisibility}}">
-          <TextBlock Text="风扇" Style="{StaticResource SectionHeader}"/>
-          <Border Style="{StaticResource SettingRow}">
-            <StackPanel>
-              <ContentControl Content="{Binding FanSwitch}" ContentTemplate="{StaticResource SwitchHeader}" Focusable="False"/>
-              <Border Style="{StaticResource CardDivider}"/>
-              <ContentControl Content="{Binding FanSpeed}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"/>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-      </StackPanel>
-
-      <StackPanel Grid.Column="2" Visibility="{Binding ShowGpu, Converter={StaticResource BoolToVisibility}}">
-        <TextBlock Text="GPU" Style="{StaticResource SectionHeader}"/>
-        <Border Style="{StaticResource SettingRow}">
-          <StackPanel>
-            <StackPanel Visibility="{Binding Tgp.IsVisible, Converter={StaticResource BoolToVisibility}}">
-              <ContentControl Content="{Binding Tgp}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"/>
-              <Border Style="{StaticResource CardDivider}"/>
-            </StackPanel>
-            <StackPanel Visibility="{Binding DynamicBoostSwitch.IsVisible, Converter={StaticResource BoolToVisibility}}">
-              <ContentControl Content="{Binding DynamicBoostSwitch}" ContentTemplate="{StaticResource SwitchHeader}" Focusable="False"/>
-              <ContentControl Margin="0,10,0,0" Content="{Binding DynamicBoost}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
-                              Visibility="{Binding DynamicBoost.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+            <StackPanel Visibility="{Binding ShowTcc, Converter={StaticResource BoolToVisibility}}">
+              <TextBlock Text="温度墙" Style="{StaticResource SectionHeader}"/>
+              <Border Style="{StaticResource SettingRow}">
+                <StackPanel>
+                  <ContentControl Content="{Binding TccSwitch}" ContentTemplate="{StaticResource SwitchHeader}" Focusable="False"/>
+                  <ContentControl Margin="0,10,0,0" Content="{Binding Tcc}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
+                                  Visibility="{Binding Tcc.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+                </StackPanel>
+              </Border>
             </StackPanel>
           </StackPanel>
-        </Border>
-      </StackPanel>
-    </Grid>
+
+          <StackPanel Grid.Column="2" Visibility="{Binding ShowGpuColumn, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Text="GPU" Style="{StaticResource SectionHeader}"/>
+            <Border Style="{StaticResource SettingRow}">
+              <StackPanel>
+                <StackPanel Visibility="{Binding ShowGpu, Converter={StaticResource BoolToVisibility}}">
+                  <StackPanel Visibility="{Binding Tgp.IsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <ContentControl Content="{Binding Tgp}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"/>
+                    <Border Style="{StaticResource CardDivider}"/>
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding DynamicBoostSwitch.IsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <ContentControl Content="{Binding DynamicBoostSwitch}" ContentTemplate="{StaticResource SwitchHeader}" Focusable="False"/>
+                    <ContentControl Margin="0,10,0,0" Content="{Binding DynamicBoost}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
+                                    Visibility="{Binding DynamicBoost.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+                  </StackPanel>
+                </StackPanel>
+                <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}"
+                           Visibility="{Binding ShowGpuPowerLocked, Converter={StaticResource BoolToVisibility}}"
+                           Text="显卡超频已打开，显卡功耗 (TGP) 和 Dynamic Boost 由智控中心接管。关闭超频后可调整。"/>
+
+                <!-- Overclocking: the offsets only appear while the OC switch is on, so the card stays short. -->
+                <StackPanel Visibility="{Binding ShowOverclock, Converter={StaticResource BoolToVisibility}}">
+                  <Border Style="{StaticResource CardDivider}"
+                          Visibility="{Binding ShowGpuPowerSection, Converter={StaticResource BoolToVisibility}}"/>
+                  <ContentControl Content="{Binding HwOcSwitch}" ContentTemplate="{StaticResource SwitchHeader}" Focusable="False"/>
+                  <StackPanel Visibility="{Binding ShowOverclockOffsets, Converter={StaticResource BoolToVisibility}}">
+                    <ContentControl Margin="0,10,0,0" Content="{Binding GpuCore}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
+                                    Visibility="{Binding GpuCore.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+                    <ContentControl Margin="0,10,0,0" Content="{Binding GpuMemory}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"
+                                    Visibility="{Binding GpuMemory.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock Margin="4,6,0,0" TextWrapping="Wrap" Style="{StaticResource Caption}"
+                       Visibility="{Binding ShowOverclockOffsets, Converter={StaticResource BoolToVisibility}}"
+                       Text="超频有导致系统不稳定的风险，出现问题时请关闭超频或恢复默认。"/>
+          </StackPanel>
+        </Grid>
+      </TabItem>
+
+      <!-- Fans: sensitivity and shared/separate control on top, curves below -->
+      <TabItem Header="风扇">
+        <StackPanel Margin="0,10,0,0">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="12"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Visibility="{Binding ShowFan, Converter={StaticResource BoolToVisibility}}">
+              <TextBlock Text="风扇灵敏度" Style="{StaticResource SectionHeader}"/>
+              <Border Style="{StaticResource SettingRow}">
+                <StackPanel>
+                  <ContentControl Content="{Binding FanSwitch}" ContentTemplate="{StaticResource SwitchHeader}" Focusable="False"/>
+                  <Border Style="{StaticResource CardDivider}"/>
+                  <ContentControl Content="{Binding FanSpeed}" ContentTemplate="{StaticResource SliderBlock}" Focusable="False"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Visibility="{Binding ShowFanCurves, Converter={StaticResource BoolToVisibility}}">
+              <TextBlock Text="风扇控制" Style="{StaticResource SectionHeader}"/>
+              <Border Style="{StaticResource SettingRow}">
+                <DockPanel>
+                  <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center"
+                            IsChecked="{Binding FanRespective, Mode=OneWay}" Tag="{Binding Accent}"
+                            Command="{Binding ToggleRespectiveCommand}" AutomationProperties.Name="CPU 和 GPU 风扇分开控制"/>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="CPU 和 GPU 分开控制" FontSize="14"/>
+                    <TextBlock Text="关闭时两个风扇共用 CPU 曲线" Style="{StaticResource Caption}"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+              <TextBlock Margin="4,6,0,0" TextWrapping="Wrap" Style="{StaticResource Caption}"
+                         Text="拖动曲线上的点后松手即写入。更高温度的档位保持原值，不会被调低。"/>
+            </StackPanel>
+          </Grid>
+          <Grid Visibility="{Binding ShowFanCurves, Converter={StaticResource BoolToVisibility}}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="12"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ContentControl Grid.Column="0" Content="{Binding CpuCurve}" ContentTemplate="{StaticResource FanCurveCard}" Focusable="False"
+                            Visibility="{Binding CpuCurve.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+            <ContentControl Grid.Column="2" Content="{Binding GpuCurve}" ContentTemplate="{StaticResource FanCurveCard}" Focusable="False"
+                            Visibility="{Binding GpuCurve.IsVisible, Converter={StaticResource BoolToVisibility}}"/>
+          </Grid>
+        </StackPanel>
+      </TabItem>
+    </TabControl>
 
     <!-- Status + done -->
     <DockPanel Margin="0,12,0,0">

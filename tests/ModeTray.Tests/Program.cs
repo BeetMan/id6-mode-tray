@@ -629,7 +629,7 @@ static void ModeItemsDescribeStandardAndCustomModes()
 
     var bare = new ModeItemViewModel(new ModeDefinition("Profile 4", "A", 3, 3), dark: false);
     AssertEqual("Profile 4", bare.Title);
-    AssertEqual("自定义 Profile", bare.Subtitle);
+    AssertEqual("自定义配置", bare.Subtitle);
 
     AssertEqual(ModeKind.TurboSilent, ModePalette.KindOf(new ModeDefinition("S", "A", 2, 0, 1, 0)));
     AssertEqual(ModeKind.TurboExtreme, ModePalette.KindOf(new ModeDefinition("E", "A", 2, 0, 0, 1)));

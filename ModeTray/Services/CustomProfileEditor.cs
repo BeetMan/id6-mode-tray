@@ -20,6 +20,17 @@ internal sealed record CustomProfileApplyResult(
     public bool Verified => Mismatches.Count == 0;
 }
 
+internal sealed record FanCurveApplyResult(
+    FanTableSnapshot Table,
+    IReadOnlyList<int> SentCurve,
+    bool Sent,
+    IReadOnlyList<int> MismatchedLevels)
+{
+    public bool Verified => MismatchedLevels.Count == 0;
+}
+
+internal sealed record CustomProfileRestoreResult(CustomProfileSnapshot After, FanTableSnapshot? Table);
+
 internal sealed class CustomProfileGateException(CustomProfileGate gate) : InvalidOperationException(gate.Message)
 {
     public CustomProfileGate Gate { get; } = gate;
@@ -35,7 +46,11 @@ internal sealed class CustomProfileEditor
     public const string SwitchWarning =
         "切换到该 Profile 后会立即应用它的功耗和风扇设置。";
 
+    public const string RestoreWarning =
+        "会把当前 Profile 的功耗、显卡、超频和风扇设置（包括风扇曲线）全部恢复为出厂值，无法撤销。";
+
     private const int VerifyAttempts = 5;
+    private static readonly TimeSpan RestoreSettleTime = TimeSpan.FromSeconds(3);
     private const int ActivationReadAttempts = 20;
     private static readonly TimeSpan ActivationReadInterval = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan VerifyInterval = TimeSpan.FromMilliseconds(200);
@@ -122,9 +137,11 @@ internal sealed class CustomProfileEditor
             return new CustomProfileApplyResult(field, normalized, Sent: false, before, []);
         }
 
-        channel.Publish(CustomProfileRules.BuildPayload(field, normalized.Value));
+        var wireValue = CustomProfileRules.ToWire(before.Status, field, normalized.Value);
+        channel.Publish(CustomProfileRules.BuildPayload(field, wireValue));
         DiagnosticLog.Write(
-            $"Custom profile {targetIndex + 1}: {CustomProfileFields.Get(field).WireName}={normalized.Value}" +
+            $"Custom profile {targetIndex + 1}: {CustomProfileFields.Get(field).WireName}={wireValue}" +
+            (wireValue != normalized.Value ? $" (shown {normalized.Value})" : "") +
             (normalized.WasAdjusted ? $" (requested {requested})" : ""));
 
         CustomProfileSnapshot after = before;
@@ -147,6 +164,128 @@ internal sealed class CustomProfileEditor
         }
 
         return new CustomProfileApplyResult(field, normalized, Sent: true, after, mismatches);
+    }
+
+    /// <summary>Read-only: the fan table of the active profile, or null when the profile is not active.</summary>
+    public FanTableSnapshot? ReadFanTable(int targetIndex)
+    {
+        using var controlLock = enterLock();
+        using var channel = openChannel();
+        var snapshot = ReadSnapshot(channel, targetIndex);
+        return snapshot.Gate.IsReady ? RequestFanTable(channel, snapshot) : null;
+    }
+
+    /// <summary>
+    /// Write one side's fan curve. <paramref name="editedPoints"/> are the chart points; the other
+    /// levels keep their table values (never lowered), then the table is read back and compared.
+    /// </summary>
+    public FanCurveApplyResult ApplyFanCurve(int targetIndex, FanCurveSide side, IReadOnlyList<int> editedPoints)
+    {
+        using var controlLock = enterLock();
+        using var channel = openChannel();
+        var snapshot = RequireReady(channel, targetIndex, $"fan curve {side}");
+        var table = RequestFanTable(channel, snapshot);
+        var curve = FanCurveRules.BuildFullCurve(table, side, editedPoints);
+        if (curve.SequenceEqual(table.Duties(side)))
+        {
+            return new FanCurveApplyResult(table, curve, Sent: false, []);
+        }
+
+        channel.Publish(FanCurveRules.BuildCurvePayload(table.Name, side, curve));
+        DiagnosticLog.Write($"Custom profile {targetIndex + 1}: fan curve {table.Name} {side} = {string.Join(',', curve)}");
+
+        var after = table;
+        IReadOnlyList<int> mismatched = [];
+        for (var attempt = 1; attempt <= VerifyAttempts; attempt++)
+        {
+            delay(VerifyInterval);
+            after = RequestFanTable(channel, snapshot);
+            mismatched = FanCurveRules.Verify(after, side, curve);
+            if (mismatched.Count == 0)
+            {
+                break;
+            }
+        }
+
+        if (mismatched.Count > 0)
+        {
+            DiagnosticLog.Write($"Fan curve verify mismatch at levels {string.Join(',', mismatched)}: {string.Join(',', after.Duties(side))}");
+        }
+
+        return new FanCurveApplyResult(after, curve, Sent: true, mismatched);
+    }
+
+    /// <summary>Switch between one shared curve and separate CPU/GPU curves, then read the table back.</summary>
+    public FanTableSnapshot SetFanControlRespective(int targetIndex, bool respective)
+    {
+        using var controlLock = enterLock();
+        using var channel = openChannel();
+        var snapshot = RequireReady(channel, targetIndex, "fan respective");
+        var table = RequestFanTable(channel, snapshot);
+        if (table.FanControlRespective == respective)
+        {
+            return table;
+        }
+
+        channel.Publish(FanCurveRules.BuildRespectivePayload(table.Name, respective));
+        DiagnosticLog.Write($"Custom profile {targetIndex + 1}: fan respective {table.Name} = {respective}");
+        for (var attempt = 1; attempt <= VerifyAttempts; attempt++)
+        {
+            delay(VerifyInterval);
+            table = RequestFanTable(channel, snapshot);
+            if (table.FanControlRespective == respective)
+            {
+                return table;
+            }
+        }
+
+        throw new InvalidOperationException("已发送，但复读风扇表时分开控制开关没有变化。");
+    }
+
+    /// <summary>
+    /// The vendor "恢复" button: reset the active profile and its fan table to factory values
+    /// (show <see cref="RestoreWarning"/> first), wait for the service, then read both back.
+    /// </summary>
+    public CustomProfileRestoreResult Restore(int targetIndex)
+    {
+        using var controlLock = enterLock();
+        using var channel = openChannel();
+        var snapshot = RequireReady(channel, targetIndex, "restore");
+        var table = RequestFanTable(channel, snapshot);
+        foreach (var payload in FanCurveRules.BuildRestorePayloads(table.Name))
+        {
+            channel.Publish(payload);
+        }
+
+        DiagnosticLog.Write($"Custom profile {targetIndex + 1}: restored defaults ({table.Name})");
+        delay(RestoreSettleTime);
+        var after = ReadSnapshot(channel, targetIndex);
+        return new CustomProfileRestoreResult(after, after.Gate.IsReady ? RequestFanTable(channel, after) : null);
+    }
+
+    private CustomProfileSnapshot RequireReady(ICustomProfileChannel channel, int targetIndex, string operation)
+    {
+        var snapshot = ReadSnapshot(channel, targetIndex);
+        if (!snapshot.Gate.IsReady)
+        {
+            DiagnosticLog.Write($"Custom profile {operation} refused: {snapshot.Gate.Status}");
+            throw new CustomProfileGateException(snapshot.Gate);
+        }
+
+        return snapshot;
+    }
+
+    /// <summary>GET_FAN_SPEED_CURVE_SETTING, refusing a table that is not the active profile's.</summary>
+    private static FanTableSnapshot RequestFanTable(ICustomProfileChannel channel, CustomProfileSnapshot snapshot)
+    {
+        var table = channel.RequestFanTable();
+        var expected = snapshot.Status.Get("FAN_TableName");
+        if (!string.IsNullOrEmpty(expected) && table.Name != expected)
+        {
+            throw new InvalidOperationException($"风扇表 {table.Name} 不属于当前 Profile（应为 {expected}），已停止。");
+        }
+
+        return table;
     }
 
     private CustomProfileSnapshot ReadSnapshot(ICustomProfileChannel channel, int targetIndex)
