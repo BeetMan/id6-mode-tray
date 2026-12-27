@@ -267,7 +267,7 @@ internal sealed class PopupViewModel : ObservableObject
 
     public bool TurboOcAvailable => TurboActive && !IsBusy;
 
-    public bool TurboOcOn => TurboActive && state?.TurboGpuOcOffset == 150;
+    public bool TurboOcOn => state?.TurboOcActive == true;
 
     public string TurboOcHint => !TurboActive ? "仅狂暴模式可用" : TurboOcOn ? "已开启" : "已关闭";
 

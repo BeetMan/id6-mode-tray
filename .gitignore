@@ -18,6 +18,7 @@
 !ModeTray/assets/id6-mode-icon.svg
 !ModeTray/assets/id6-mode.ico
 !ModeTray/assets/screenshot*.jpg
+!ModeTray/assets/screenshot-*.png
 !ModeTray/scripts/
 !ModeTray/scripts/generate-icon.ps1
 !ModeTray/UI/

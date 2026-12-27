@@ -34,6 +34,9 @@ internal readonly record struct ModeState(
     int TurboGpuOcOffset,
     int FanBoostEnabled)
 {
+    // MainOption retains the Turbo offset even when another mode is active.
+    public bool TurboOcActive => OperatingMode == 2 && TurboGpuOcOffset == 150;
+
     public static ModeReadResult Read()
     {
         try

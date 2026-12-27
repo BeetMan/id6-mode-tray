@@ -207,7 +207,7 @@ internal static class CommandLineInterface
                     turboSilent = read.State.Value.TurboSilent,
                     turboExtreme = read.State.Value.TurboExtreme,
                     turboGpuOcOffset = read.State.Value.TurboGpuOcOffset,
-                    turboOcActive = read.State.Value.OperatingMode == 2 && read.State.Value.TurboGpuOcOffset == 150,
+                    turboOcActive = read.State.Value.TurboOcActive,
                     fanBoostEnabled = read.State.Value.FanBoostEnabled == 1
                 },
                 error = ErrorObject(read.Error)
@@ -221,7 +221,14 @@ internal static class CommandLineInterface
         {
             var value = read.State!.Value;
             output(active is null ? "当前：未识别模式" : $"当前：{active.Label}");
-            output($"GPU OC：{value.TurboGpuOcOffset} MHz");
+            var turboOc = value switch
+            {
+                { OperatingMode: not 2 } => "不适用",
+                { TurboOcActive: true } => "开启（+150 MHz）",
+                { TurboGpuOcOffset: 0 } => "关闭",
+                _ => $"非标准偏移（{value.TurboGpuOcOffset} MHz）"
+            };
+            output($"狂暴模式 GPU OC：{turboOc}");
             output($"一键强冷：{(value.FanBoostEnabled == 1 ? "开启" : "关闭")}");
         }
         return exitCode;

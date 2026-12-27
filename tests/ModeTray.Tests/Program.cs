@@ -31,6 +31,7 @@ var tests = new List<(string Name, Action Body)>
     ("Popup placement clamps negative and small monitors", PopupPlacementClampsNegativeAndSmallMonitors),
     ("Toast placement supports negative monitor coordinates", ToastPlacementSupportsNegativeMonitorCoordinates),
     ("CLI status emits active mode and JSON state", CliStatusEmitsActiveModeAndJsonState),
+    ("CLI distinguishes saved Turbo OC from active OC", CliStatusDistinguishesSavedTurboOc),
     ("CLI list exposes executable command IDs", CliListExposesExecutableCommandIds),
     ("CLI JSON errors have stable failure schema", CliJsonErrorsHaveStableFailureSchema),
     ("Control lock serializes separate processes", ControlLockSerializesSeparateProcesses),
@@ -386,6 +387,34 @@ static void CliStatusEmitsActiveModeAndJsonState()
     exitCode = CommandLineInterface.Execute(new[] { "--status" }, output.Add, modes, new ModeReadResult(state, null));
     AssertEqual(0, exitCode);
     AssertTrue(output[0].Contains("Profile 2 - 静音办公"), "Human status must contain the active label.");
+}
+
+static void CliStatusDistinguishesSavedTurboOc()
+{
+    var modes = TestModes();
+    foreach (var (mode, offset, active, expected) in new[]
+    {
+        (0, 150, false, "不适用"),
+        (1, 150, false, "不适用"),
+        (3, 150, false, "不适用"),
+        (2, 0, false, "关闭"),
+        (2, 150, true, "开启（+150 MHz）"),
+        (2, 100, false, "非标准偏移（100 MHz）")
+    })
+    {
+        var read = new ModeReadResult(new ModeState(mode, 2, 0, 0, 1, offset, 1), null);
+        var output = new List<string>();
+        AssertEqual(0, CommandLineInterface.Execute(["--status"], output.Add, modes, read));
+        AssertEqual($"狂暴模式 GPU OC：{expected}", output[1]);
+        AssertEqual("一键强冷：开启", output[2]);
+
+        output.Clear();
+        AssertEqual(0, CommandLineInterface.Execute(["--status", "--json"], output.Add, modes, read));
+        using var json = System.Text.Json.JsonDocument.Parse(output.Single());
+        var state = json.RootElement.GetProperty("state");
+        AssertEqual(offset, state.GetProperty("turboGpuOcOffset").GetInt32());
+        AssertEqual(active, state.GetProperty("turboOcActive").GetBoolean());
+    }
 }
 
 static void CliListExposesExecutableCommandIds()
@@ -752,9 +781,7 @@ static void RenderPopupScreenshots(string directory, bool useLiveState)
             ControlCenterPaths.CustomProfiles(),
             ControlCenterProfileNames.Load())
         : TestModes();
-    var read = useLiveState
-        ? ModeState.Read()
-        : new ModeReadResult(new ModeState(2, -1, 0, 0, 1, 150, 0), null);
+    ModeReadResult? liveState = useLiveState ? ModeState.Read() : null;
     foreach (var dark in new[] { false, true })
     {
         var application = UiBootstrap.CreateApplication();
@@ -762,7 +789,9 @@ static void RenderPopupScreenshots(string directory, bool useLiveState)
         application.ThemeMode = dark ? System.Windows.ThemeMode.Dark : System.Windows.ThemeMode.Light;
 #pragma warning restore WPF0001
         var vm = new PopupViewModel(modes, dark, _ => { }, _ => { }, _ => { }, () => { }, () => { }, _ => { }, () => { });
-        vm.UpdateState(read);
+        // Show the same saved offset in Turbo and in a custom profile.
+        vm.UpdateState(liveState ?? new ModeReadResult(
+            dark ? new ModeState(2, -1, 0, 0, 1, 150, 0) : new ModeState(3, 2, 0, -1, -1, 150, 0), null));
         var window = new ModePopupWindow(vm) { Left = -32000, Top = -32000, ShowActivated = false };
         window.Show();
         window.UpdateLayout();
@@ -993,8 +1022,8 @@ static IReadOnlyList<ModeDefinition> TestModes() =>
     new("Profile 1 - 静音均衡", "OPERATING_CUSTOM_MODE", 3, 0),
     new("Profile 2 - 静音办公", "OPERATING_CUSTOM_MODE", 3, 1),
     new("Profile 3 - 静音游戏", "OPERATING_CUSTOM_MODE", 3, 2),
-    new("Profile 4 - 测试", "OPERATING_CUSTOM_MODE", 3, 3),
-    new("Profile 5 - 你好", "OPERATING_CUSTOM_MODE", 3, 4)
+    new("Profile 4 - 视频剪辑", "OPERATING_CUSTOM_MODE", 3, 3),
+    new("Profile 5 - 高性能游戏", "OPERATING_CUSTOM_MODE", 3, 4)
 ];
 
 static DirectoryInfo CreateTestDirectory() => Directory.CreateDirectory(Path.Combine(
