@@ -8,6 +8,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>ID6ModeTray</AssemblyName>
+    <Product>ID6 Mode Tray</Product>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- Keep PE ProductVersion identical to the setup executable. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>ID6ModeTray</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\id6-mode.ico</ApplicationIcon>
@@ -24,6 +28,9 @@
     <!-- Open-source Eclipse Paho M2Mqtt client; ships only a net45 build. -->
     <PackageReference Include="M2Mqtt" Version="4.3.0" NoWarn="NU1701" />
     <None Include="profiles.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PRIVACY.md" Link="PRIVACY.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\CODE_SIGNING.md" Link="CODE_SIGNING.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="licenses\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="assets\id6-mode-icon.svg" CopyToOutputDirectory="PreserveNewest" />

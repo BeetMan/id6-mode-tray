@@ -1,5 +1,7 @@
 # ID6 Mode Tray
 
+[![Windows build](https://github.com/BeetMan/id6-mode-tray/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/BeetMan/id6-mode-tray/actions/workflows/build.yml) · [MIT License](LICENSE) · [Code signing policy](CODE_SIGNING.md) · [隐私说明](PRIVACY.md)
+
 ID6 Mode Tray 是 ID6 笔记本的 Windows 托盘工具。点击托盘图标即可切换性能模式、开启强冷，或在[自定义配置编辑器](#编辑自定义配置)中调整功耗和风扇曲线。
 
 请保留原厂智控中心和 `GCUBridge` 服务。Mode Tray 通过本机 MQTT 服务发送控制命令，设备控制和配置保存由智控中心负责。
@@ -65,6 +67,10 @@ https://www.machenike.com/driver/download/?id=344
 - **免安装版**：`ID6ModeTray.zip`，解压到任意目录后运行 `ID6ModeTray.exe`。
 
 两种格式都附带 `.sha256` 校验文件。程序未签名，首次运行可能出现 SmartScreen「未知发布者」提示。
+
+## Code signing policy
+
+当前版本尚未签名，正在准备申请 SignPath Foundation 的免费代码签名服务。维护者 [BeetMan](https://github.com/BeetMan) 负责提交、审查外部贡献和逐次人工批准签名。详见 [Code signing policy](CODE_SIGNING.md) 和 [Privacy policy](PRIVACY.md)。自动构建仅生成未签名的验证产物，不会自动发布版本。
 
 ## 使用方式
 
@@ -190,7 +196,7 @@ ID6ModeTray.exe --custom-set 3 fan-switch on
 
 ## 构建
 
-项目使用 .NET 10 WPF（Fluent 主题）；托盘图标仍使用 WinForms 的 `NotifyIcon`：
+项目使用 .NET 10 SDK 和 WPF（Fluent 主题），托盘图标使用 WinForms 的 `NotifyIcon`。Windows CI 通过 NuGet 锁文件还原依赖，运行测试并检查未签名的 ZIP 和安装包。构建及签名申请准备见 [维护说明](docs/signpath.md)。
 
 ```powershell
 dotnet build ModeTray\ModeTray.csproj -c Release
@@ -262,6 +268,8 @@ ID6ModeTray.log
 - 安装包不会自动安装 .NET 运行时，只会检测并提示下载
 
 ## 发布和风险边界
+
+本项目自有代码和资源采用 [MIT 许可证](LICENSE)。第三方组件保留各自的许可证，详见 [第三方声明](ModeTray/THIRD-PARTY-NOTICES.txt)。安装版和免安装版均随附许可证文本。
 
 这个项目是非官方兼容工具，不包含也不应包含下列材料：
 

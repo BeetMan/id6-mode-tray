@@ -1,0 +1,74 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and package (unsigned)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.405'
+      - name: Install pinned Inno Setup and Simplified Chinese translation
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $process = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed: $($process.ExitCode)" }
+          $lang = Join-Path $dir 'Languages/ChineseSimplified.isl'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/jrsoftware/issrc/c2913c993858a781fcb455bac8b8949c1c366cb8/Files/Languages/Unofficial/ChineseSimplified.isl' -OutFile $lang
+          if ((Get-FileHash $lang).Hash -ne '7D544B9BB1D142CFA11F2E5D3CC8ABE2E55F8E066C5124E3772675AA236E1278') {
+            throw 'Translation checksum mismatch'
+          }
+          "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Restore locked dependencies, test, build and package
+        run: |
+          dotnet --version
+          ./ModeTray/scripts/publish-release.ps1 -Iscc $env:ISCC
+          ./ModeTray/scripts/verify-release.ps1
+      - name: Upload unsigned application binaries for review
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app-${{ github.sha }}
+          path: |
+            artifacts/ID6ModeTray/ID6ModeTray.exe
+            artifacts/ID6ModeTray/ID6ModeTray.dll
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload unsigned packages and checksums for review
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-packages-${{ github.sha }}
+          path: |
+            artifacts/ID6ModeTray.zip
+            artifacts/ID6ModeTray.zip.sha256
+            artifacts/ID6ModeTray-*-setup.exe
+            artifacts/ID6ModeTray-*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 14

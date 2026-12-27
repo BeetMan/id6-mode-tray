@@ -5,8 +5,16 @@
 
 !.gitignore
 !README.md
+!LICENSE
+!CODE_SIGNING.md
+!PRIVACY.md
+!global.json
+!.github/
+!.github/workflows/
+!.github/workflows/build.yml
 !ModeTray/
 !ModeTray/ModeTray.csproj
+!ModeTray/packages.lock.json
 !ModeTray/NuGet.Config
 !ModeTray/Program.cs
 !ModeTray/app.manifest
@@ -35,14 +43,17 @@
 !ModeTray/Platform/*.cs
 !ModeTray/scripts/build-and-test.ps1
 !ModeTray/scripts/publish-release.ps1
+!ModeTray/scripts/verify-release.ps1
 !ModeTray/installer/
 !ModeTray/installer/*.iss
 !tests/
 !tests/ModeTray.Tests/
 !tests/ModeTray.Tests/ModeTray.Tests.csproj
+!tests/ModeTray.Tests/packages.lock.json
 !tests/ModeTray.Tests/Program.cs
 !tests/ModeTray.Tests/CustomProfileTests.cs
 !docs/
+!docs/signpath.md
 !docs/design/
 !docs/design/*.md
 !docs/design/mockups/
