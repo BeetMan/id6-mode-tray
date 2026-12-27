@@ -926,16 +926,35 @@ static void PopupScaleSettingDrivesViewModelAndWindowWidth()
         UiBootstrap.CreateApplication();
         var window = new ModePopupWindow(vm) { Left = -32000, Top = -32000, ShowActivated = false };
         window.Show();
-        window.ApplyScale(0.8);
-        window.UpdateLayout();
-        var small = (window.ActualWidth, window.ActualHeight);
-        window.ApplyScale(1.3);
-        window.UpdateLayout();
-        var large = (window.ActualWidth, window.ActualHeight);
-        window.CloseForExit();
-        AssertTrue(Math.Abs(small.ActualWidth - 298) <= 1, $"80% width should be ~298, was {small.ActualWidth}.");
-        AssertTrue(Math.Abs(large.ActualWidth - 484) <= 1, $"130% width should be ~484, was {large.ActualWidth}.");
-        AssertTrue(large.ActualHeight > small.ActualHeight * 1.5, "Height must scale with the panel.");
+        try
+        {
+            // WPF caps the native window at the desktop height (768 px on hosted runners).
+            // Measure the full layout separately from the scrollable viewport.
+            (double Width, double Height) MeasurePanel(double scale)
+            {
+                window.ApplyScale(scale);
+                window.UpdateLayout();
+                var root = (System.Windows.FrameworkElement)window.Content;
+                root.Measure(new System.Windows.Size(window.ActualWidth, double.PositiveInfinity));
+                return (window.ActualWidth, root.DesiredSize.Height);
+            }
+
+            var small = MeasurePanel(0.8);
+            var large = MeasurePanel(1.3);
+            AssertTrue(Math.Abs(small.Width - 298) <= 1, $"80% width should be ~298, was {small.Width}.");
+            AssertTrue(Math.Abs(large.Width - 484) <= 1, $"130% width should be ~484, was {large.Width}.");
+            AssertTrue(large.Height > small.Height * 1.5, $"Panel heights were {small.Height} and {large.Height}.");
+
+            window.MaxHeight = 500;
+            window.UpdateLayout();
+            var body = (System.Windows.Controls.ScrollViewer)window.FindName("Body");
+            AssertTrue(window.ActualHeight <= 501 && body.ScrollableHeight > 0,
+                "The mode list must scroll when the scaled panel exceeds the available height.");
+        }
+        finally
+        {
+            window.CloseForExit();
+        }
     });
 }
 
